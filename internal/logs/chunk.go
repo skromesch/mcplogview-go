@@ -3,6 +3,7 @@ package logs
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -31,13 +32,17 @@ type InvalidSSHResponseError struct{ Msg string }
 
 func (e *InvalidSSHResponseError) Error() string { return e.Msg }
 
-// ReadChunk dispatches on the source type.
-func ReadChunk(src config.Source, cursor string, maxLines int) (Chunk, error) {
+// ReadChunk dispatches on the source type. Remote sources share one ssh
+// connection between reads, so follow_log's polling does not log in each time.
+func ReadChunk(ctx context.Context, src config.Source, cursor string, maxLines int) (Chunk, error) {
+	if src.Remote() {
+		src.Multiplex = true
+	}
 	switch src.Type {
 	case config.SourceSSH:
-		return ReadSSH(src, cursor, maxLines)
+		return ReadSSH(ctx, src, cursor, maxLines)
 	case config.SourceDocker:
-		return ReadDocker(src, cursor, maxLines)
+		return ReadDocker(ctx, src, cursor, maxLines)
 	}
 	return ReadLocal(src.Path, cursor, maxLines)
 }
@@ -58,23 +63,18 @@ func decodeCursor(cursor string, out any) error {
 	return json.Unmarshal(b, out)
 }
 
-// extractLines splits up to maxLines lines out of chunk. A trailing line
-// without newline is returned as well (and counts as consumed).
+// extractLines splits up to maxLines whole lines out of chunk. A trailing
+// piece without newline may still be being written: it is neither returned
+// nor consumed, and eof reports that no whole line is left.
 func extractLines(chunk []byte, maxLines int) (lines []string, consumed int, eof bool) {
 	lines = make([]string, 0, maxLines)
-	index := 0
 	for len(lines) < maxLines {
-		nl := bytes.IndexByte(chunk[index:], '\n')
+		nl := bytes.IndexByte(chunk[consumed:], '\n')
 		if nl < 0 {
-			if index < len(chunk) {
-				lines = append(lines, string(chunk[index:]))
-				consumed = len(chunk)
-			}
 			break
 		}
-		lines = append(lines, string(chunk[index:index+nl]))
-		index += nl + 1
-		consumed = index
+		lines = append(lines, string(chunk[consumed:consumed+nl]))
+		consumed += nl + 1
 	}
-	return lines, consumed, consumed >= len(chunk)
+	return lines, consumed, bytes.IndexByte(chunk[consumed:], '\n') < 0
 }

@@ -52,15 +52,41 @@ func TestReadLocalPaging(t *testing.T) {
 }
 
 func TestReadLocalPartialLastLineAndMultibyte(t *testing.T) {
-	p := tmpLog(t, "héllo\nwörld")
+	p := tmpLog(t, "héllo\nwör")
 	r, _ := ReadLocal(p, "", 10)
-	if strings.Join(r.Lines, "|") != "héllo|wörld" || !r.EOF {
-		t.Fatalf("%+v", r)
+	if strings.Join(r.Lines, "|") != "héllo" || !r.EOF {
+		t.Fatalf("a half-written last line must wait: %+v", r)
 	}
-	// offsets are byte based: continuing must yield nothing, not garbage
 	r2, _ := ReadLocal(p, r.Cursor, 10)
 	if len(r2.Lines) != 0 {
 		t.Fatalf("%+v", r2)
+	}
+	// the writer finishes the line: it arrives whole, not split
+	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+	_, _ = f.WriteString("ld\n")
+	_ = f.Close()
+	r3, _ := ReadLocal(p, r2.Cursor, 10)
+	if strings.Join(r3.Lines, "|") != "wörld" || !r3.EOF {
+		t.Fatalf("%+v", r3)
+	}
+}
+
+func TestReadLocalCapsHugeLine(t *testing.T) {
+	p := tmpLog(t, strings.Repeat("x", maxSSHBytes+1000)+"\nnext\n")
+	r, err := ReadLocal(p, "", 10)
+	if err != nil || len(r.Lines) != 1 || len(r.Lines[0]) != maxSSHBytes || r.EOF {
+		t.Fatalf("one read must stop at %d bytes: lines=%d err=%v eof=%v", maxSSHBytes, len(r.Lines), err, r.EOF)
+	}
+	r2, _ := ReadLocal(p, r.Cursor, 10)
+	if strings.Join(r2.Lines, "|") != strings.Repeat("x", 1000)+"|next" || !r2.EOF {
+		t.Fatalf("rest of the long line, then the next: %d lines", len(r2.Lines))
+	}
+}
+
+func TestBuildSSHArgsRefusesChangedHostKeysByDefault(t *testing.T) {
+	got := strings.Join(BuildSSHArgs(sshSource(), "cmd"), " ")
+	if !strings.Contains(got, "StrictHostKeyChecking=accept-new") {
+		t.Fatalf("default must be accept-new, got %q", got)
 	}
 }
 
@@ -127,7 +153,7 @@ func TestReadSSHHappyPathAndCursor(t *testing.T) {
 		gotArgs = args
 		return []byte("__MCPLOGVIEW_SIZE__:12\nl1\nl2\nl3\n"), nil
 	})
-	r, err := ReadSSH(sshSource(), "", 2)
+	r, err := ReadSSH(context.Background(), sshSource(), "", 2)
 	if err != nil || strings.Join(r.Lines, ",") != "l1,l2" || r.EOF {
 		t.Fatalf("%+v %v", r, err)
 	}
@@ -137,7 +163,7 @@ func TestReadSSHHappyPathAndCursor(t *testing.T) {
 	}
 
 	// the returned cursor drives the next request offset
-	r2, _ := ReadSSH(sshSource(), r.Cursor, 2)
+	r2, _ := ReadSSH(context.Background(), sshSource(), r.Cursor, 2)
 	_ = r2
 	if !strings.Contains(gotArgs[len(gotArgs)-1], "REQ_OFFSET=6") {
 		t.Fatalf("second request must continue at byte 6: %s", gotArgs[len(gotArgs)-1])
@@ -146,7 +172,7 @@ func TestReadSSHHappyPathAndCursor(t *testing.T) {
 	// cursor from another source is ignored
 	other := sshSource()
 	other.Host = "elsewhere"
-	_, _ = ReadSSH(other, r.Cursor, 2)
+	_, _ = ReadSSH(context.Background(), other, r.Cursor, 2)
 	if !strings.Contains(gotArgs[len(gotArgs)-1], "REQ_OFFSET=0") {
 		t.Fatal("foreign cursor must be ignored")
 	}
@@ -158,27 +184,27 @@ func TestReadSSHErrors(t *testing.T) {
 			return []byte("__MCPLOGVIEW_ERR__:missing\n"), errors.New("exit status 12")
 		})
 		var nf *RemoteFileNotFoundError
-		if _, err := ReadSSH(sshSource(), "", 1); !errors.As(err, &nf) {
+		if _, err := ReadSSH(context.Background(), sshSource(), "", 1); !errors.As(err, &nf) {
 			t.Fatalf("got %v", err)
 		}
 	})
 	t.Run("transport failure surfaces", func(t *testing.T) {
 		withSSH(t, func([]string) ([]byte, error) { return nil, errors.New("permission denied") })
-		if _, err := ReadSSH(sshSource(), "", 1); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		if _, err := ReadSSH(context.Background(), sshSource(), "", 1); err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Fatalf("got %v", err)
 		}
 	})
 	t.Run("bad header", func(t *testing.T) {
 		withSSH(t, func([]string) ([]byte, error) { return []byte("garbage\nx\n"), nil })
 		var inv *InvalidSSHResponseError
-		if _, err := ReadSSH(sshSource(), "", 1); !errors.As(err, &inv) {
+		if _, err := ReadSSH(context.Background(), sshSource(), "", 1); !errors.As(err, &inv) {
 			t.Fatalf("got %v", err)
 		}
 	})
 	t.Run("no newline at all", func(t *testing.T) {
 		withSSH(t, func([]string) ([]byte, error) { return []byte("x"), nil })
 		var inv *InvalidSSHResponseError
-		if _, err := ReadSSH(sshSource(), "", 1); !errors.As(err, &inv) {
+		if _, err := ReadSSH(context.Background(), sshSource(), "", 1); !errors.As(err, &inv) {
 			t.Fatalf("got %v", err)
 		}
 	})
@@ -193,7 +219,7 @@ func TestReadSSHCapKeepsWholeLinesOnly(t *testing.T) {
 	out += strings.Repeat("y", maxSSHBytes-len(body))
 	withSSH(t, func([]string) ([]byte, error) { return []byte(out), nil })
 
-	r, err := ReadSSH(sshSource(), "", 1_000_000)
+	r, err := ReadSSH(context.Background(), sshSource(), "", 1_000_000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +240,7 @@ func TestReadSSHRangeMatchesReadSSH(t *testing.T) {
 		return []byte("__MCPLOGVIEW_SIZE__:12\nl1\nl2\nl3\n"), nil
 	})
 	src := sshSource()
-	chunk, err := ReadSSH(src, "", 2)
+	chunk, err := ReadSSH(context.Background(), src, "", 2)
 	if err != nil {
 		t.Fatal(err)
 	}

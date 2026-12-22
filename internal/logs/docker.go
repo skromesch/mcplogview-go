@@ -61,8 +61,9 @@ func dockerFingerprint(s config.Source) string {
 }
 
 // dockerScript inspects the container and (unless probeOnly) streams its logs
-// with timestamps, stdout and stderr merged, capped at maxSSHBytes.
-func dockerScript(container, since, expectID string, probeOnly bool) string {
+// with timestamps, stdout and stderr merged, capped at lineCap lines and
+// maxSSHBytes, so a page of a big log does not transfer megabytes.
+func dockerScript(container, since, expectID string, lineCap int, probeOnly bool) string {
 	var b strings.Builder
 	b.WriteString(`command -v docker >/dev/null 2>&1 || { echo "` + errPrefix + `nodocker"; exit 13; }; `)
 	fmt.Fprintf(&b, `OUT=$(docker container inspect --format '{{.Id}}' %s 2>&1) || { printf '%sinspect:%%s\n' "$OUT"; exit 12; }; `, shellQuote(container), errPrefix)
@@ -72,8 +73,8 @@ func dockerScript(container, since, expectID string, probeOnly bool) string {
 	}
 	fmt.Fprintf(&b, `SINCE=%s; EXPECT=%s; `, shellQuote(since), shellQuote(expectID))
 	b.WriteString(`if [ -n "$EXPECT" ] && [ "$EXPECT" != "$OUT" ]; then SINCE=''; fi; `)
-	fmt.Fprintf(&b, `if [ -n "$SINCE" ]; then docker logs --timestamps --since "$SINCE" %[1]s 2>&1; else docker logs --timestamps %[1]s 2>&1; fi | head -c %[2]d`,
-		shellQuote(container), maxSSHBytes)
+	fmt.Fprintf(&b, `if [ -n "$SINCE" ]; then docker logs --timestamps --since "$SINCE" %[1]s 2>&1; else docker logs --timestamps %[1]s 2>&1; fi | head -n %[3]d | head -c %[2]d`,
+		shellQuote(container), maxSSHBytes, lineCap)
 	return b.String()
 }
 
@@ -110,7 +111,7 @@ func splitTimestamp(line string) (time.Time, string, bool) {
 }
 
 // ReadDocker reads container logs through the docker CLI, locally or over ssh.
-func ReadDocker(src config.Source, cursor string, maxLines int) (Chunk, error) {
+func ReadDocker(ctx context.Context, src config.Source, cursor string, maxLines int) (Chunk, error) {
 	fp := dockerFingerprint(src)
 
 	var prev dockerCursor
@@ -129,10 +130,12 @@ func ReadDocker(src config.Source, cursor string, maxLines int) (Chunk, error) {
 		expectID = prev.ID
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), sshTimeout)
+	ctx, cancel := context.WithTimeout(ctx, sshTimeout)
 	defer cancel()
 
-	out, err := RunScript(ctx, src, dockerScript(src.Container, since, expectID, false))
+	// The overlap re-sends at most recentMax already delivered lines.
+	lineCap := maxLines + recentMax
+	out, err := RunScript(ctx, src, dockerScript(src.Container, since, expectID, lineCap, false))
 	if bytes.HasPrefix(out, []byte(errPrefix)) {
 		return Chunk{}, parseDockerFailure(src, out)
 	}
@@ -147,8 +150,8 @@ func ReadDocker(src config.Source, cursor string, maxLines int) (Chunk, error) {
 	id := strings.TrimSpace(string(out[len(dockerIDPrefix):nl]))
 	body := out[nl+1:]
 
-	capped := len(body) >= maxSSHBytes
-	if capped {
+	capped := len(body) >= maxSSHBytes || bytes.Count(body, []byte{'\n'}) >= lineCap
+	if len(body) >= maxSSHBytes {
 		if last := bytes.LastIndexByte(body, '\n'); last >= 0 {
 			body = body[:last+1]
 		}

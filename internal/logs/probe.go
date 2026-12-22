@@ -23,7 +23,7 @@ func Probe(src config.Source) error {
 		return probeScript(src, fmt.Sprintf(
 			`test -r %[1]s || { echo "%[2]smissing"; exit 12; }; echo ok`, shellQuote(src.Path), errPrefix))
 	case config.SourceDocker:
-		return probeScript(src, dockerScript(src.Container, "", "", true))
+		return probeScript(src, dockerScript(src.Container, "", "", 0, true))
 	}
 	return fmt.Errorf("unknown source type %q", src.Type)
 }

@@ -47,9 +47,10 @@ How it works:
 - Each read transfers **at most 4 MiB** and always ends on a complete line; the agent continues from the cursor.
 - A remote file that does not exist is reported as "remote log file not found".
 
-**Security note.** `strictHostKeyChecking` defaults to `false`, i.e. an unknown or changed host key is
-**accepted without verification**, which is convenient but open to man-in-the-middle attacks. For anything
-important set it to `true` and connect once with plain `ssh host` first so the host key is in `known_hosts`.
+**Security note.** `strictHostKeyChecking` defaults to `false`, which means ssh's `accept-new`: a host
+seen for the first time is trusted and added to `known_hosts`, but a **changed** host key is refused. For
+anything important set it to `true` and connect once with plain `ssh host` first, so only hosts already in
+`known_hosts` are accepted.
 
 ## Docker containers
 

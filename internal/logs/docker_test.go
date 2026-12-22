@@ -38,22 +38,22 @@ func TestReadDockerPagingWithSharedTimestamps(t *testing.T) {
 		return []byte("__MCPLOGVIEW_DOCKER_ID__:id1\n" + body), nil
 	})
 
-	r1, err := ReadDocker(dockerSrc(), "", 1)
+	r1, err := ReadDocker(context.Background(), dockerSrc(), "", 1)
 	if err != nil || len(r1.Lines) != 1 || r1.Lines[0] != t1+" a" || r1.EOF {
 		t.Fatalf("page1: %+v %v", r1, err)
 	}
-	r2, _ := ReadDocker(dockerSrc(), r1.Cursor, 2)
+	r2, _ := ReadDocker(context.Background(), dockerSrc(), r1.Cursor, 2)
 	if got := strings.Join(r2.Lines, "|"); got != t1+" b|"+t2+" c" || r2.EOF {
 		t.Fatalf("page2 must continue inside the shared timestamp: %q", got)
 	}
 	if !strings.Contains(lastScript, "SINCE='2026-10-17T09:59:59.75") {
 		t.Fatalf("cursor should become --since with a small overlap: %s", lastScript)
 	}
-	r3, _ := ReadDocker(dockerSrc(), r2.Cursor, 10)
+	r3, _ := ReadDocker(context.Background(), dockerSrc(), r2.Cursor, 10)
 	if got := strings.Join(r3.Lines, "|"); got != t3+" d" || !r3.EOF {
 		t.Fatalf("page3: %q eof=%v", got, r3.EOF)
 	}
-	r4, _ := ReadDocker(dockerSrc(), r3.Cursor, 10)
+	r4, _ := ReadDocker(context.Background(), dockerSrc(), r3.Cursor, 10)
 	if len(r4.Lines) != 0 || !r4.EOF || r4.Lines == nil {
 		t.Fatalf("nothing new: %+v", r4)
 	}
@@ -67,15 +67,15 @@ func TestReadDockerCursorFromOtherContainerOrIncarnationIsIgnored(t *testing.T) 
 		}
 		return []byte("__MCPLOGVIEW_DOCKER_ID__:" + id + "\n" + t1 + " a\n" + t2 + " b\n"), nil
 	})
-	r1, _ := ReadDocker(dockerSrc(), "", 10)
-	r2, _ := ReadDocker(dockerSrc(), r1.Cursor, 10)
+	r1, _ := ReadDocker(context.Background(), dockerSrc(), "", 10)
+	r2, _ := ReadDocker(context.Background(), dockerSrc(), r1.Cursor, 10)
 	if len(r2.Lines) != 2 {
 		t.Fatalf("recreated container must restart from the beginning: %+v", r2)
 	}
 
 	other := dockerSrc()
 	other.Container = "other"
-	r3, _ := ReadDocker(other, r1.Cursor, 10)
+	r3, _ := ReadDocker(context.Background(), other, r1.Cursor, 10)
 	if len(r3.Lines) != 2 {
 		t.Fatalf("foreign cursor must be ignored: %+v", r3)
 	}
@@ -110,7 +110,7 @@ func TestReadDockerErrors(t *testing.T) {
 				runErr = errors.New("exit status 12")
 			}
 			withLocal(t, func(string) ([]byte, error) { return []byte(c.out), runErr })
-			if _, err := ReadDocker(dockerSrc(), "", 1); err == nil || !c.check(err) {
+			if _, err := ReadDocker(context.Background(), dockerSrc(), "", 1); err == nil || !c.check(err) {
 				t.Fatalf("got %v", err)
 			}
 		})
@@ -125,7 +125,7 @@ func TestDockerRemoteGoesThroughSSH(t *testing.T) {
 		args = a
 		return []byte("__MCPLOGVIEW_DOCKER_ID__:x\n" + t1 + " hi\n"), nil
 	})
-	r, err := ReadChunk(src, "", 10)
+	r, err := ReadChunk(context.Background(), src, "", 10)
 	if err != nil || len(r.Lines) != 1 {
 		t.Fatalf("%+v %v", r, err)
 	}
@@ -139,7 +139,7 @@ func TestDockerRemoteGoesThroughSSH(t *testing.T) {
 }
 
 func TestDockerScriptQuotesUntrustedValues(t *testing.T) {
-	s := dockerScript("a'b", "", "", false)
+	s := dockerScript("a'b", "", "", 10, false)
 	if !strings.Contains(s, `'a'\''b'`) {
 		t.Fatalf("container name must be shell-quoted: %s", s)
 	}
@@ -198,7 +198,7 @@ func TestRealDockerCursorNoLossNoDuplicates(t *testing.T) {
 	cursor := ""
 	for round := 0; round < 3; round++ {
 		for i := 0; i < 50; i++ { // drain in small pages
-			r, err := ReadChunk(src, cursor, 4)
+			r, err := ReadChunk(context.Background(), src, cursor, 4)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -253,7 +253,7 @@ func TestRealDockerMissingContainerAndList(t *testing.T) {
 	requireDocker(t)
 	src := config.Source{Type: config.SourceDocker, ID: "x", Label: "X", Container: "mcplogview-does-not-exist"}
 	var nf *ContainerNotFoundError
-	if _, err := ReadChunk(src, "", 1); !errors.As(err, &nf) {
+	if _, err := ReadChunk(context.Background(), src, "", 1); !errors.As(err, &nf) {
 		t.Fatalf("got %v", err)
 	}
 	if err := Probe(src); !errors.As(err, &nf) {
@@ -284,14 +284,14 @@ func TestRealDockerRecreatedContainerResetsCursor(t *testing.T) {
 	src := config.Source{Type: config.SourceDocker, ID: "it", Label: "IT", Container: name}
 	time.Sleep(600 * time.Millisecond)
 
-	r1, err := ReadChunk(src, "", 1000)
+	r1, err := ReadChunk(context.Background(), src, "", 1000)
 	if err != nil || len(r1.Lines) == 0 {
 		t.Fatalf("%+v %v", r1, err)
 	}
 	startTicker(t, name) // removes and recreates under the same name
 	time.Sleep(600 * time.Millisecond)
 
-	r2, err := ReadChunk(src, r1.Cursor, 1000)
+	r2, err := ReadChunk(context.Background(), src, r1.Cursor, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,15 +323,15 @@ func TestReadDockerDeliversLateLinesWithOlderTimestamp(t *testing.T) {
 		}
 		return []byte("__MCPLOGVIEW_DOCKER_ID__:x\n" + early + " e\n" + late + " l\n" + inverted + " i\n"), nil
 	})
-	r1, _ := ReadDocker(dockerSrc(), "", 10)
+	r1, _ := ReadDocker(context.Background(), dockerSrc(), "", 10)
 	if len(r1.Lines) != 2 {
 		t.Fatalf("%+v", r1)
 	}
-	r2, _ := ReadDocker(dockerSrc(), r1.Cursor, 10)
+	r2, _ := ReadDocker(context.Background(), dockerSrc(), r1.Cursor, 10)
 	if len(r2.Lines) != 1 || r2.Lines[0] != inverted+" i" {
 		t.Fatalf("late line lost or duplicates delivered: %+v", r2)
 	}
-	r3, _ := ReadDocker(dockerSrc(), r2.Cursor, 10)
+	r3, _ := ReadDocker(context.Background(), dockerSrc(), r2.Cursor, 10)
 	if len(r3.Lines) != 0 {
 		t.Fatalf("must not repeat: %+v", r3)
 	}
@@ -344,8 +344,23 @@ func TestReadDockerCursorStaysSmall(t *testing.T) {
 		fmt.Fprintf(&b, "2026-10-17T10:00:00.%09dZ line %d\n", i, i)
 	}
 	withLocal(t, func(string) ([]byte, error) { return []byte(b.String()), nil })
-	r, _ := ReadDocker(dockerSrc(), "", 2000)
+	r, _ := ReadDocker(context.Background(), dockerSrc(), "", 2000)
 	if len(r.Lines) != 2000 || len(r.Cursor) > 1200 {
 		t.Fatalf("lines=%d cursor=%d bytes", len(r.Lines), len(r.Cursor))
+	}
+}
+
+func TestDockerScriptCapsLines(t *testing.T) {
+	if s := dockerScript("c", "", "", 164, false); !strings.Contains(s, "head -n 164 |") {
+		t.Fatalf("a page must be capped by lines, not only bytes: %s", s)
+	}
+}
+
+func TestReadChunkMultiplexesRemoteSources(t *testing.T) {
+	var got []string
+	withSSH(t, func(args []string) ([]byte, error) { got = args; return nil, errors.New("stop") })
+	_, _ = ReadChunk(context.Background(), sshSource(), "", 1)
+	if !strings.Contains(strings.Join(got, " "), "ServerAliveInterval") {
+		t.Fatalf("remote reads must share one ssh connection: %v", got)
 	}
 }
