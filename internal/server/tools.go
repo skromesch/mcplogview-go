@@ -148,7 +148,7 @@ func New(rt *Runtime) *mcp.Server {
 					}
 					return nil, unknownSourceError{in.SourceID}
 				}
-				return logs.ReadChunk(src, strOr(in.Cursor), maxLines)
+				return logs.ReadChunk(ctx, src, strOr(in.Cursor), maxLines)
 			})
 		})
 
@@ -189,7 +189,7 @@ func New(rt *Runtime) *mcp.Server {
 // follow polls a configured source until lines show up or the timeout /
 // request context ends.
 func follow(ctx context.Context, src config.Source, cursor string, maxLines int, timeout, poll time.Duration) (logs.Chunk, error) {
-	return followWith(ctx, func(c string) (logs.Chunk, error) { return logs.ReadChunk(src, c, maxLines) }, cursor, timeout, poll)
+	return followWith(ctx, func(c string) (logs.Chunk, error) { return logs.ReadChunk(ctx, src, c, maxLines) }, cursor, timeout, poll)
 }
 
 // run logs the call and converts the result / error into an MCP tool result.

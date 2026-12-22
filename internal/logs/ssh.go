@@ -51,7 +51,9 @@ func sourceFingerprint(s config.Source) string {
 // BuildSSHArgs returns the argument list passed to the ssh binary. Empty
 // identity file, user and port are left to the user's ssh configuration.
 func BuildSSHArgs(s config.Source, remoteCommand string) []string {
-	strict := "no"
+	// accept-new trusts a host on first contact but refuses a changed key;
+	// "no" would let anyone on the path impersonate the host.
+	strict := "accept-new"
 	if s.StrictHostKeyChecking {
 		strict = "yes"
 	}
@@ -96,7 +98,7 @@ type RangeResult struct {
 // ReadSSH tails a remote file through the system ssh client. At most
 // maxSSHBytes are transferred per call; the response is cut at the last
 // newline so cursors never point into the middle of a line.
-func ReadSSH(src config.Source, cursor string, maxLines int) (Chunk, error) {
+func ReadSSH(ctx context.Context, src config.Source, cursor string, maxLines int) (Chunk, error) {
 	if src.Port == 0 {
 		src.Port = 22
 	}
@@ -108,7 +110,7 @@ func ReadSSH(src config.Source, cursor string, maxLines int) (Chunk, error) {
 		requested = prev.Offset
 	}
 
-	r, err := ReadSSHRange(context.Background(), src, src.Path, requested, maxLines)
+	r, err := ReadSSHRange(ctx, src, src.Path, requested, maxLines)
 	if err != nil {
 		return Chunk{}, err
 	}

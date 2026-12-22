@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"io"
 	"os"
-	"strings"
 )
 
 type localCursor struct {
@@ -37,22 +36,35 @@ func ReadLocal(path, cursor string, maxLines int) (Chunk, error) {
 		return Chunk{}, err
 	}
 
+	// A read takes whole lines only: a last line without its newline may
+	// still be being written, so it stays unread until it is complete. At
+	// most maxSSHBytes are read per call; a longer line is cut at that size.
 	r := bufio.NewReaderSize(f, 64*1024)
 	lines := make([]string, 0, maxLines)
 	var consumed int64
+	var line []byte
 	eof := false
 
-	for len(lines) < maxLines {
-		s, rerr := r.ReadString('\n')
-		if len(s) > 0 {
-			consumed += int64(len(s))
-			lines = append(lines, strings.TrimSuffix(s, "\n"))
-		}
-		if rerr != nil {
-			if rerr != io.EOF {
-				return Chunk{}, rerr
+	for len(lines) < maxLines && consumed < maxSSHBytes {
+		frag, rerr := r.ReadSlice('\n')
+		line = append(line, frag...)
+		switch {
+		case rerr == bufio.ErrBufferFull:
+			if len(line) < maxSSHBytes {
+				continue
 			}
+			consumed += int64(len(line))
+			lines = append(lines, string(line))
+		case rerr == io.EOF:
 			eof = true
+		case rerr != nil:
+			return Chunk{}, rerr
+		default:
+			consumed += int64(len(line))
+			lines = append(lines, string(line[:len(line)-1]))
+		}
+		line = line[:0]
+		if eof {
 			break
 		}
 	}
