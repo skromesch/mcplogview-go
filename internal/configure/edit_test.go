@@ -1,10 +1,13 @@
 package configure
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/skromesch/mcplogview-go/internal/config"
@@ -186,5 +189,205 @@ func TestNewTokenIsRandomAndLongEnough(t *testing.T) {
 	b, _ := NewToken()
 	if a == b || len(a) < 16 || strings.ContainsAny(a, "+/= ") {
 		t.Fatalf("%q %q", a, b)
+	}
+}
+
+func writeCfg(t *testing.T, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "mcplogview.json")
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// rawSources returns the saved sources as generic objects.
+func rawSources(t *testing.T, p string) []map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Sources []map[string]any `json:"sources"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("%v\n%s", err, data)
+	}
+	return doc.Sources
+}
+
+func reopen(t *testing.T, f *File) *File {
+	t.Helper()
+	if err := f.Save(); err != nil {
+		t.Fatal(err)
+	}
+	g, err := Open(f.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+func TestSaveKeepsUnknownSourceKeys(t *testing.T) {
+	p := writeCfg(t, `{"sources":[{"id":"a","label":"A","path":"/x","team":"ops","Multiplex":true}]}`)
+	f, _ := Open(p)
+	if err := f.SetDisabled("a", true); err != nil {
+		t.Fatal(err)
+	}
+	f = reopen(t, f)
+	s := rawSources(t, p)[0]
+	if s["team"] != "ops" || s["disabled"] != true || s["Multiplex"] != true {
+		t.Fatalf("%v", s)
+	}
+	_ = f.SetDisabled("a", false)
+	f = reopen(t, f)
+	s = rawSources(t, p)[0]
+	if _, ok := s["disabled"]; ok || s["team"] != "ops" {
+		t.Fatalf("%v", s)
+	}
+	if err := f.Update("a", config.Source{ID: "b", Label: "B", Path: "/y"}); err != nil {
+		t.Fatal(err)
+	}
+	f = reopen(t, f)
+	s = rawSources(t, p)[0]
+	if s["id"] != "b" || s["team"] != "ops" {
+		t.Fatalf("%v", s)
+	}
+	if err := f.Remove("b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Add(config.Source{ID: "b", Label: "B", Path: "/y"}); err != nil {
+		t.Fatal(err)
+	}
+	reopen(t, f)
+	if s = rawSources(t, p)[0]; s["team"] != nil {
+		t.Fatalf("re-added source kept team: %v", s)
+	}
+}
+
+func TestUnknownKeysFollowTheirSource(t *testing.T) {
+	p := writeCfg(t, `{"sources":[{"id":"a","label":"A","path":"/a","t":1},{"id":"b","label":"B","path":"/b","t":2},{"id":"c","label":"C","path":"/c"}]}`)
+	f, _ := Open(p)
+	f.Sources[0], f.Sources[2] = f.Sources[2], f.Sources[0] // c, b, a
+	f.Sources = f.Sources[1:]                               // b, a
+	reopen(t, f)
+	got := rawSources(t, p)
+	if len(got) != 2 || got[0]["id"] != "b" || got[0]["t"] != float64(2) || got[1]["id"] != "a" || got[1]["t"] != float64(1) {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestOddCaseKnownKeyNotDuplicated(t *testing.T) {
+	p := writeCfg(t, `{"sources":[{"id":"a","Label":"A","Path":"/x","team":"ops"}]}`)
+	f, _ := Open(p)
+	_ = f.SetDisabled("a", true)
+	reopen(t, f)
+	data, _ := os.ReadFile(p)
+	if strings.Count(strings.ToLower(string(data)), `"path"`) != 1 || strings.Count(strings.ToLower(string(data)), `"label"`) != 1 {
+		t.Fatalf("%s", data)
+	}
+}
+
+func TestSaveWithoutUnknownKeysIsUnchanged(t *testing.T) {
+	p := writeCfg(t, `{"sources":[{"id":"a","label":"A","path":"/x"}]}`)
+	f, _ := Open(p)
+	f.Sources[0].Hint = "h"
+	want, _ := json.Marshal(f.Sources)
+	if err := f.Save(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(p)
+	var indented bytes.Buffer
+	_ = json.Indent(&indented, want, "  ", "  ")
+	if exp := "{\n  \"sources\": " + indented.String() + "\n}\n"; string(data) != exp {
+		t.Fatalf("got %s want %s", data, exp)
+	}
+}
+
+func TestUpdateRejectsTakenID(t *testing.T) {
+	p := writeCfg(t, `{"sources":[{"id":"a","label":"A","path":"/a"},{"id":"b","label":"B","path":"/b"}]}`)
+	f, _ := Open(p)
+	if err := f.Update("a", config.Source{ID: "b", Label: "A", Path: "/a"}); err == nil {
+		t.Fatal("taken id must fail")
+	}
+	if err := f.Update("zz", config.Source{ID: "zz", Label: "A", Path: "/a"}); err == nil {
+		t.Fatal("unknown id must fail")
+	}
+	if err := f.Update("a", config.Source{ID: "a", Label: "A2", Path: "/a2"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.Sources[0].Label != "A2" || f.Sources[1].ID != "b" {
+		t.Fatalf("%+v", f.Sources)
+	}
+}
+
+func TestDigestChangesWithContent(t *testing.T) {
+	p := writeCfg(t, `{"sources":[]}`)
+	f, _ := Open(p)
+	d1 := f.Digest()
+	if len(d1) != 64 {
+		t.Fatalf("digest %q", d1)
+	}
+	if err := os.WriteFile(p, []byte(`{"sources":[],"x":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := Open(p)
+	if g.Digest() == d1 {
+		t.Fatal("digest must change")
+	}
+	n, _ := Open(filepath.Join(t.TempDir(), "new.json"))
+	if n.Digest() != "" {
+		t.Fatal("new file digest must be empty")
+	}
+}
+
+// After a power cut the file must have the old or the new content, so the new
+// one has to be on the disk before it takes the place of the old one.
+func TestSaveSyncsBeforeTheRename(t *testing.T) {
+	defer func() { syncFile = (*os.File).Sync }()
+	path := filepath.Join(t.TempDir(), "mcplogview.json")
+	const old = `{"sources":[]}`
+	for _, c := range []struct {
+		err   error
+		saved bool
+	}{
+		{nil, true},
+		{&os.PathError{Op: "sync", Path: "x", Err: errors.ErrUnsupported}, true}, // some network file systems
+		{&os.PathError{Op: "sync", Path: "x", Err: syscall.EINVAL}, true},
+		{&os.PathError{Op: "sync", Path: "x", Err: syscall.EIO}, false},
+	} {
+		if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Add(config.Source{ID: "web", Label: "Web", Path: "/var/log/a.log"}); err != nil {
+			t.Fatal(err)
+		}
+		synced := ""
+		syncFile = func(tmp *os.File) error {
+			b, _ := os.ReadFile(tmp.Name())
+			synced = string(b)
+			if now, _ := os.ReadFile(path); string(now) != old {
+				t.Error("the file was replaced before the sync")
+			}
+			return c.err
+		}
+		if err := f.Save(); (err == nil) != c.saved {
+			t.Errorf("%v: Save returned %v", c.err, err)
+		}
+		now, _ := os.ReadFile(path)
+		if !strings.Contains(synced, `"web"`) {
+			t.Errorf("%v: synced %q", c.err, synced)
+		}
+		if want := map[bool]string{true: synced, false: old}[c.saved]; string(now) != want {
+			t.Errorf("%v: the file has %q", c.err, now)
+		}
+		if ents, _ := os.ReadDir(filepath.Dir(path)); len(ents) != 1 {
+			t.Errorf("left behind: %v", ents)
+		}
 	}
 }

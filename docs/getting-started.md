@@ -1,6 +1,7 @@
 # Getting started
 
-This takes you from nothing to an agent that can read one of your logs.
+This takes you from nothing to an agent that can read one of your logs, on your own machine. If somebody gave you the
+address of a hub, you need not install anything: see [Using the hub](hub-guide.md).
 
 ## 1. Install
 
@@ -8,7 +9,7 @@ This takes you from nothing to an agent that can read one of your logs.
 # Linux / macOS (amd64, arm64): installer script
 curl -fsSL https://raw.githubusercontent.com/skromesch/mcplogview-go/main/install.sh | sh
 # or
-brew install --cask skromesch/tap/mcplogview      # once a release is published
+brew install --cask skromesch/tap/mcplogview
 # or
 go install github.com/skromesch/mcplogview-go/cmd/mcplogview@latest
 # or from a checkout
@@ -79,6 +80,9 @@ claude mcp add mcplogview -- mcplogview
 `mcplogview register` prints the exact command (and the JSON snippet for other MCP clients such as Claude
 Desktop or Cursor). `mcplogview register --run` runs it for you.
 
+Claude Code keeps this entry for the folder in which you run the command, or for its whole git repository. To take it out
+again, run `claude mcp remove mcplogview` in the same folder.
+
 Then ask the agent something like *"list my logs and show me the recent errors in the app log"*. It will call
 `list_logs`, `get_log_skill` and `read_log_chunk` (see [Using it with agents](using-with-agents.md)).
 
@@ -98,4 +102,5 @@ mcplogview looks for a config in this order and uses the first it finds:
 
 - Add SSH hosts and Docker containers: [Log sources](sources.md)
 - One shared instance for a whole team: [HTTP mode](http-mode.md)
+- What else you can type: [Command line manual](cli.md)
 - Every setting: [Configuration reference](configuration.md)

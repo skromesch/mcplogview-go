@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	lua "github.com/yuin/gopher-lua"
@@ -40,31 +41,48 @@ func (p *instance) luaOn(L *lua.LState) int {
 	return 0
 }
 
-// fire runs the plugin's hooks for event in registration order under the call
-// lock. mkArg builds the argument inside the lock (the VM is single-threaded);
-// each hook's results are handed to onResult. Failures are logged and skipped.
-// It stops early when onResult returns true.
-func (p *instance) fire(ctx context.Context, event string, mkArg func(L *lua.LState) lua.LValue, onResult func(res []lua.LValue) (stop bool)) {
-	for _, fn := range p.hooks[event] {
+// fire runs the plugin's hooks for event in registration order on one
+// instance, which it finally hands to release. mkArg builds the argument on
+// that instance (a VM is single-threaded); each hook's results are handed to
+// onResult. Failures are logged and skipped. It stops early when onResult
+// returns true. Hooks are not counted against ctx's caller; each hook's time
+// limit includes its wait for the instance. given is what the caller of the tool
+// gave, for the Event of a failure.
+func (p *pool) fire(ctx context.Context, event, given string, mkArg func(L *lua.LState) lua.LValue, onResult func(res []lua.LValue) (stop bool), release func(*instance)) {
+	op := "hook " + event
+	var in *instance
+	defer func() {
+		if in != nil {
+			release(in)
+		}
+	}()
+	for i := range p.all[0].hooks[event] {
 		hctx, cancel := context.WithTimeout(ctx, min(hookTimeout, p.timeout))
 		stop := false
-		err := p.do(hctx, "hook "+event, func(ctx context.Context) error {
-			var args []lua.LValue
-			if mkArg != nil {
-				args = append(args, mkArg(p.vm.L))
-			}
-			res, err := p.vm.call(ctx, fn, args...)
-			if err != nil {
-				return err
-			}
-			if onResult != nil {
-				stop = onResult(res)
-			}
-			return nil
-		})
+		var err error
+		if in == nil {
+			in, err = p.lease(hctx, hctx, nil, op)
+		}
+		if err == nil {
+			err = p.doOn(hctx, op, func(ctx context.Context) error {
+				var args []lua.LValue
+				if mkArg != nil {
+					args = append(args, mkArg(in.vm.L))
+				}
+				res, err := in.vm.call(ctx, in.hooks[event][i], args...)
+				if err != nil {
+					return err
+				}
+				if onResult != nil {
+					stop = onResult(res)
+				}
+				return nil
+			})
+		}
 		cancel()
 		if err != nil && p.ctx.Err() == nil { // an unloaded plugin's skipped hook is not news
 			p.log.Error("plugin "+p.name+": "+event+" hook ignored", err)
+			p.failed(ctx, op, err, given)
 		}
 		if stop {
 			return
@@ -72,7 +90,7 @@ func (p *instance) fire(ctx context.Context, event string, mkArg func(L *lua.LSt
 	}
 }
 
-func (h *Host) snapshot() []*instance {
+func (h *Host) snapshot() []*pool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.plugins
@@ -84,7 +102,7 @@ func (h *Host) snapshot() []*instance {
 func (h *Host) CheckTool(ctx context.Context, tool, args string) (allow bool, plugin, reason string) {
 	for _, p := range h.snapshot() {
 		denied := false
-		p.fire(ctx, eventBeforeTool, toolArg(tool, args, nil), func(res []lua.LValue) bool {
+		p.fire(ctx, eventBeforeTool, args, toolArg(tool, args, nil), func(res []lua.LValue) bool {
 			if len(res) > 0 && res[0] == lua.LFalse {
 				denied = true
 				if len(res) > 1 && res[1] != lua.LNil {
@@ -92,7 +110,7 @@ func (h *Host) CheckTool(ctx context.Context, tool, args string) (allow bool, pl
 				}
 			}
 			return denied
-		})
+		}, p.put)
 		if denied {
 			return false, p.name, reason
 		}
@@ -109,7 +127,7 @@ func (h *Host) BeforeTool(ctx context.Context, tool, args string) (allow bool, r
 // AfterTool runs the after_tool hooks with the call's error (nil on success).
 func (h *Host) AfterTool(ctx context.Context, tool, args string, err error) {
 	for _, p := range h.snapshot() {
-		p.fire(ctx, eventAfterTool, toolArg(tool, args, err), nil)
+		p.fire(ctx, eventAfterTool, args, toolArg(tool, args, err), nil, p.put)
 	}
 }
 
@@ -161,10 +179,28 @@ func toolArg(tool, args string, err error) func(L *lua.LState) lua.LValue {
 	}
 }
 
-// fireAll runs event hooks of the given instances (no result handling).
-func fireAll(ps []*instance, event string, mkArg func(L *lua.LState) lua.LValue) {
+// fireAll runs the event hooks on every instance of the given plugins (no
+// result handling).
+func fireAll(ps []*pool, event string, mkArg func(L *lua.LState) lua.LValue) {
 	for _, p := range ps {
-		p.fire(context.Background(), event, mkArg, nil)
+		p.fireEach(event, mkArg)
+	}
+}
+
+// fireEach runs the event hooks once on each instance, in parallel. Finished
+// instances are held back until all are done, so none is leased twice.
+func (p *pool) fireEach(event string, mkArg func(L *lua.LState) lua.LValue) {
+	done := make(chan *instance, len(p.all))
+	var wg sync.WaitGroup
+	for range p.all {
+		wg.Go(func() {
+			p.fire(context.Background(), event, "", mkArg, nil, func(in *instance) { done <- in })
+		})
+	}
+	wg.Wait()
+	close(done)
+	for in := range done {
+		p.put(in)
 	}
 }
 

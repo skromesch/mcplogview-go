@@ -1,0 +1,74 @@
+/* What only the hub has. */
+
+/* Fields that the chosen type of source does not have. Where :has is missing
+   all of them show. */
+.kinds:has(#type option[value="local"]:checked) .not-local,
+.kinds:has(#type option[value="ssh"]:checked) .not-ssh,
+.kinds:has(#type option[value="docker"]:checked) .not-docker { display: none; }
+
+/* The browser of folders */
+.browse > button { margin-top: .3rem; }
+.listing { display: grid; gap: .4rem; margin-top: .5rem; padding: .6rem .7rem; border: 1px solid var(--line); border-radius: var(--radius); }
+.listing ul { max-height: 20rem; overflow: auto; list-style: none; }
+.listing li button { width: 100%; padding: .2rem .4rem; text-align: left; background: none; border-color: transparent; font: var(--size-code)/1.5 var(--mono); font-variant-ligatures: none; overflow-wrap: anywhere; }
+.listing li button:hover { border-color: var(--edge); }
+.listing .dir { font-weight: 650; }
+
+.key { padding-bottom: 1.25rem; border-bottom: 1px solid var(--line); }
+.fresh { padding: 1.1rem 1.25rem 1.25rem; border: 1px solid var(--ok); border-radius: var(--radius-large); }
+.again { margin-top: .5rem; }
+.log { font-size: var(--size-small); }
+
+/* What a plugin gives */
+.offers { list-style: none; }
+.offers li { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; padding: .625rem 0; border-bottom: 1px solid var(--line); }
+.offers li > p:first-child { font-weight: 600; }
+.offers li > p:first-child .muted { font-weight: 400; }
+.offers dt { overflow-wrap: anywhere; }
+.offers details .facts > div:last-child { border: 0; }
+
+/* The projects with a problem: on a phone before the list of all, else in the
+   details. The page has them at both places, so that the keyboard and screen
+   readers get them in the order they are seen. */
+.problems.first { display: none; }
+@media (max-width: 800px) {
+  .problems { display: none; }
+  .problems.first { display: grid; padding: 1.25rem 1rem 1rem; }
+}
+
+/* Where the files of a new plugin come from. Where :has is missing all show. */
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+legend { padding: 0; margin-bottom: .3rem; font-weight: 600; }
+.choice { display: flex; align-items: baseline; gap: .5rem; padding: .2rem 0; }
+.origin:has([name="from"]:checked):not(:has(#from-upload:checked)) .if-upload,
+.origin:has([name="from"]:checked):not(:has(#from-folder:checked)) .if-folder,
+.origin:has([name="from"]:checked):not(:has(#from-git:checked)) .if-git,
+.origin:has([name="from"]:checked):not(:has(#from-later:checked)) .if-later { display: none; }
+
+/* The repository of a plugin */
+.change { margin-top: .4rem; }
+.change .fields { margin-top: .75rem; }
+
+/* The settings that a plugin asks for */
+.settings { margin-block: .25rem; }
+.asked { color: var(--muted); font-weight: 400; }
+.from-plugin { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; padding: .75rem 1rem 1rem; border: 1px solid var(--line); border-radius: 6px; }
+.need { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.settings div.hint { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; }
+
+/* From a new plugin to one that runs, and its log */
+.steps { list-style: none; counter-reset: step; margin: 0; padding: 0; }
+.steps > li { border-bottom: 1px solid var(--line); counter-increment: step; }
+.steps summary { width: auto; padding: .75rem 0; }
+.step { display: inline-flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem 1rem; width: calc(100% - 1.5rem); vertical-align: top; }
+.step > :first-child::before { content: counter(step) ". "; }
+.step .status { white-space: normal; overflow-wrap: anywhere; }
+.step-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; padding-bottom: .875rem; }
+.steps + * { margin-top: .5rem; }
+.result { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+.result h3 { font-size: var(--size-small); }
+.said { font: var(--size-code)/1.6 var(--mono); font-variant-ligatures: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+td.said::before { font-family: var(--sans); }
+ul.said { max-height: 14rem; overflow: auto; list-style: none; }
+.scroll { max-height: 32rem; overflow: auto; }
+.actions a[aria-current] { font-weight: 650; text-decoration: none; }

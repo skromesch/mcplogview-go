@@ -15,8 +15,10 @@ import (
 // running (e.g. central, long-lived) instance. A broken file is logged and the
 // previous configuration stays active. Transport and logging settings need a
 // restart; a note is logged when they changed.
-func WatchConfig(ctx context.Context, rt *Runtime, path string, interval time.Duration) {
-	last, _ := os.Stat(path)
+//
+// last is the state of the file from before the configuration of rt was read,
+// so that a change made since then counts; with nil the file is read again.
+func WatchConfig(ctx context.Context, rt *Runtime, path string, last os.FileInfo, interval time.Duration) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 

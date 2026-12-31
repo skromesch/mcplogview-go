@@ -1,0 +1,20 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "where"}}{{template "project-where" .Data.Head}}{{end}}
+{{define "kind"}}{{template "split" .Data.List}}{{end}}
+{{define "list"}}{{template "list-column" .Data.List}}{{end}}
+{{define "content"}}{{$base := .Data.List.Base}}<h1>Skill: {{.Data.Source.ID}}</h1>
+{{if .Data.Elsewhere}}<p class="notice warn">{{.Data.Elsewhere}}</p>{{end}}
+<form method="post" action="{{$base}}/edit" class="fields wide" id="skill">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="digest" value="{{.Data.Digest}}">
+<input type="hidden" name="id" value="{{.Data.Source.Source.ID}}">
+{{template "stay" .Data.List}}
+<div class="field"><label for="text">[[Text (Markdown)||Szöveg (Markdown)]]</label>
+<textarea id="text" name="text" class="mono" rows="20" required aria-describedby="text-hint">
+{{.Data.Text}}</textarea>
+<p class="hint" id="text-hint">[[At most 256 KB. Readers and MCP clients get it, so do not write a secret into it.||Legfeljebb 256 KB. Az olvasók és az MCP-kliensek megkapják, ne írj bele titkot.]]</p></div>
+</form>
+<div class="actions"><button type="submit" class="primary" form="skill">[[Save||Mentés]]</button>
+{{if .Data.Digest}}<form method="post" action="{{$base}}/delete"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="digest" value="{{.Data.Digest}}"><input type="hidden" name="id" value="{{.Data.Source.Source.ID}}">{{template "stay" .Data.List}}<button type="submit" class="danger">[[Delete skill||Skill törlése]]</button></form>{{end}}
+<a class="button" href="{{.Data.List.At .Data.Source.Source.ID}}">[[Cancel||Mégse]]</a></div>{{end}}

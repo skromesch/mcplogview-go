@@ -79,14 +79,25 @@ func Load(src config.Source, cfg config.Config) Payload {
 	if src.ID == cfg.Logging.SelfSourceID {
 		return BuiltinSelf(src.ID)
 	}
-	return LoadFromFile(src, cfg.SkillsDir)
+	return loadFile(src, cfg.SkillsDir, cfg.ConfineSkills)
 }
 
+// LoadFromFile reads <skillsDir>/<sourceId>.md without confinement.
 func LoadFromFile(src config.Source, skillsDir string) Payload {
-	path := filepath.Join(skillsDir, src.ID+".md")
-	raw, err := os.ReadFile(path)
+	return loadFile(src, skillsDir, false)
+}
+
+func loadFile(src config.Source, skillsDir string, confine bool) Payload {
+	name := src.ID + ".md"
+	var raw []byte
+	var err error
+	if confine {
+		raw, err = readConfined(skillsDir, name)
+	} else {
+		raw, err = os.ReadFile(filepath.Join(skillsDir, name))
+	}
 	if err != nil {
-		return fallback(src, src.Hint, []string{"skill file not found: " + path})
+		return fallback(src, src.Hint, []string{"skill file not found: " + name})
 	}
 
 	parsed := ParseMarkdown(string(raw))
@@ -118,6 +129,17 @@ func LoadFromFile(src config.Source, skillsDir string) Payload {
 		},
 		RenderedMarkdown: parsed.Body,
 	}
+}
+
+// readConfined reads name below dir; names with "..", absolute names and
+// symlinks leading out of dir fail.
+func readConfined(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(name)
 }
 
 // BuiltinSelf is the built-in skill for the server's own log.

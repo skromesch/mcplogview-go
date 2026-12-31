@@ -1,0 +1,23 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "where"}}{{template "project-where" .Data.Head}}{{end}}
+{{define "content"}}<h1>[[Settings||Beállítások]]</h1>
+<section aria-labelledby="rename-title">
+<h2 id="rename-title">[[Display name||Megjelenő név]]</h2>
+<form method="post" action="/projects/{{.Data.Head.Project.ID}}/rename" class="fields">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="field"><label for="name">[[Name||Név]]</label>
+<input id="name" name="name" value="{{.Data.Head.Project.Name}}" required maxlength="200"></div>
+<div class="actions"><button type="submit" class="primary">[[Save||Mentés]]</button></div>
+</form>
+</section>
+<section aria-labelledby="delete-title">
+<h2 id="delete-title">[[Delete project||Projekt törlése]]</h2>
+<p>[[Permanently deletes the project's folder with the SSH keys, sources, plugins and skills, and takes away the members' access. The audit log entries are kept.||Végleg törli a projekt mappáját az SSH kulcsokkal, a forrásokkal, a pluginekkel és a skillekkel együtt, és elveszi a tagok hozzáférését. A naplóbejegyzések megmaradnak.]]</p>
+<form method="post" action="/projects/{{.Data.Head.Project.ID}}/delete" class="fields">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="field"><label for="confirm">[[Type the ID:||Írd be az azonosítót:]] {{.Data.Head.Project.ID}}</label>
+<input id="confirm" name="confirm" required autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+<div class="actions"><button type="submit" class="danger">[[Delete project||Projekt törlése]]</button></div>
+</form>
+</section>{{end}}

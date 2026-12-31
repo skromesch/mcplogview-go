@@ -1,0 +1,52 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "where"}}{{template "project-where" .Data.Head}}{{end}}
+{{define "kind"}}{{template "split" .Data.List}}{{end}}
+{{define "list"}}{{template "list-column" .Data.List}}{{end}}
+{{define "source-key"}}<input type="hidden" name="id" value="{{.Source.ID}}"><input type="hidden" name="n" value="{{.N}}">{{end}}
+{{define "content"}}{{$csrf := .CSRF}}{{$d := .Data}}{{$base := .Data.List.Base}}{{$q := .Data.List.Q}}
+{{if .Data.Broken}}<p class="notice bad">{{.Data.Broken}}</p>{{end}}
+{{template "unsure" .Data}}
+{{if .Data.Plugin}}{{template "plugin-source" .Data.Plugin}}
+{{else}}{{with .Data.Row}}<div class="head">
+<div><h1>{{or .ID "[[(unnamed)||(névtelen)]]"}}</h1>
+<p class="muted">{{.Source.Label}}</p></div>
+<div class="actions">
+{{if $d.Editable}}<a class="button" href="{{$base}}/copy?id={{.Source.ID}}&amp;n={{.N}}{{if $q}}&amp;q={{$q}}{{end}}" aria-label="[[Duplicate:||Másolat:]] {{.ID}}">[[Duplicate||Másolat]]</a>
+<a class="button{{if .Refused}} primary{{end}}" href="{{$base}}/edit?id={{.Source.ID}}&amp;n={{.N}}{{if $q}}&amp;q={{$q}}{{end}}" aria-label="[[Edit:||Szerkesztés:]] {{.ID}}">[[Edit||Szerkesztés]]</a>{{end}}
+{{if not .Refused}}<form method="post" action="{{$base}}/check"><input type="hidden" name="csrf" value="{{$csrf}}">{{template "source-key" .}}{{if $q}}<input type="hidden" name="q" value="{{$q}}">{{end}}<button type="submit" class="primary" aria-label="[[Check:||Ellenőrzés:]] {{.ID}}">[[Check||Ellenőrzés]]</button></form>{{end}}
+</div></div>
+<dl class="facts">
+<div><dt>[[Status||Állapot]]</dt><dd><span class="status {{.Class}}">{{.State}}</span>{{if .Refused}} <span class="bad">{{.Refused}}</span>{{end}}</dd></div>
+<div><dt>[[Type||Típus]]</dt><dd>{{.LongType}}</dd></div>
+{{if .Server}}<div><dt>[[Server||Szerver]]</dt><dd><code>{{.Server}}</code></dd></div>{{end}}
+{{if .Source.Container}}<div><dt>[[Container||Konténer]]</dt><dd><code>{{.Source.Container}}</code></dd></div>{{end}}
+{{if .Source.Path}}<div><dt>[[File||Fájl]]</dt><dd><code>{{.Source.Path}}</code></dd></div>{{end}}
+{{if .Key}}<div><dt>[[SSH key||SSH kulcs]]</dt><dd>{{.Key}}</dd></div>{{end}}
+<div><dt>[[Description||Leírás]]</dt><dd class="text">{{or .Source.Description "–"}}</dd></div>
+{{if .Source.Hint}}<div><dt>[[Hint for the analysis||Tipp az elemzéshez]]</dt><dd class="text">{{.Source.Hint}}</dd></div>{{end}}
+</dl>
+<p class="muted">[[The hub does not watch by itself whether the log is available.||A hub magától nem figyeli a log elérhetőségét.]] {{if .Refused}}[[Once you correct the settings, the Check button looks at it.||Ha kijavítod a beállítást, az Ellenőrzés gomb megnézi.]]{{else}}[[The Check button looks at it now.||Az Ellenőrzés gomb most nézi meg.]]{{end}}</p>
+{{if $d.Editable}}<section aria-labelledby="manage-title">
+<h2 id="manage-title">{{if .Source.Disabled}}[[Switch on or delete||Bekapcsolás vagy törlés]]{{else}}[[Switch off or delete||Kikapcsolás vagy törlés]]{{end}}</h2>
+<p>{{if .Source.Disabled}}[[Nobody can read a source that is switched off.||A kikapcsolt forrást senki sem tudja olvasni.]]{{else}}[[While it is switched off nobody can read the source, but its settings are kept.||Kikapcsolva a forrást senki sem tudja olvasni, de a beállítása megmarad.]]{{end}} [[Deleting does not touch the log file.||A törlés a logfájlhoz nem nyúl.]]</p>
+<div class="actions">
+<form method="post" action="{{$base}}/disabled"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="digest" value="{{$d.Digest}}">{{template "source-key" .}}<input type="hidden" name="value" value="{{if .Source.Disabled}}0{{else}}1{{end}}">{{template "stay" $d.List}}<button type="submit" aria-label="{{if .Source.Disabled}}[[Switch on||Bekapcsolás]]{{else}}[[Switch off||Kikapcsolás]]{{end}}: {{.ID}}">{{if .Source.Disabled}}[[Switch on||Bekapcsolás]]{{else}}[[Switch off||Kikapcsolás]]{{end}}</button></form>
+<form method="post" action="{{$base}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="digest" value="{{$d.Digest}}">{{template "source-key" .}}{{template "stay" $d.List}}<button type="submit" class="danger" aria-label="[[Delete:||Törlés:]] {{.ID}}">[[Delete||Törlés]]</button></form>
+</div>
+</section>{{end}}
+{{else}}{{if and .Data.Plugins (not .Data.Own)}}<div class="blank">
+<p>[[The logs of the project come from plugins.||A projekt logjai pluginekből jönnek.]]{{if .Data.Editable}} [[You can add sources of your own beside them, with the New source button.||Saját forrásokat is felvehetsz melléjük, az Új forrás gombbal.]]{{end}}</p>
+<p class="muted">[[Choose a source from the list to see its description and which plugin provides it.||Válassz egy forrást a listából: itt nyílik meg a leírása és az, hogy melyik plugin adja.]]</p>
+</div>{{else if .Data.List.Total}}<div class="blank">
+<p>[[Choose a source from the list to see its details and to check, edit or switch it off.||Válassz egy forrást a listából: itt nyílnak meg az adatai, és innen lehet ellenőrizni, szerkeszteni vagy kikapcsolni.]]</p>
+<dl class="facts">
+<div><dt><span class="status ok">[[switched on||bekapcsolva]]</span></dt><dd>{{.Data.On}}</dd></div>
+<div><dt><span class="status off">[[switched off||kikapcsolva]]</span></dt><dd>{{.Data.Off}}</dd></div>
+<div><dt><span class="status bad">[[not working||nem működik]]</span></dt><dd>{{.Data.No}}{{if .Data.No}}[[, its settings are invalid||, a beállítása hibás]]{{end}}</dd></div>
+{{if .Data.Plugins}}<div><dt>[[from plugins||pluginekből]]</dt><dd>{{len .Data.Plugins}}</dd></div>
+{{end}}</dl>
+<p class="muted">[[The marks show the settings. The hub does not watch by itself whether the logs are available; the Check button of the source looks at that.||A jelek a beállítást mutatják. A hub magától nem figyeli a logok elérhetőségét; ezt a forrás Ellenőrzés gombja nézi meg.]]</p>
+</div>{{else if .Data.Idle}}<div class="blank"><p>[[The project has plugins, but none of them provides a source now. Their status is on||A projektnek van pluginje, de most egyik sem ad forrást. Az állapotuk a]] <a href="/projects/{{.Data.Head.Project.ID}}/plugins">[[the page of the plugins||pluginek oldalán]]</a>[[.|| látszik.]]</p>
+<p>[[You can add a source of your own with the New source button. For an SSH source you first need an||Saját forrást az Új forrás gombbal vehetsz fel. SSH-forráshoz előbb egy]] <a href="/projects/{{.Data.Head.Project.ID}}/keys">[[SSH key||SSH kulcs]]</a>[[.|| kell.]]</p></div>
+{{else if not (or .Data.Broken .Data.Unsure)}}<div class="blank"><p>[[There are no sources yet. For an SSH source you first need an||Még nincs forrás. SSH-forráshoz előbb egy]] <a href="/projects/{{.Data.Head.Project.ID}}/keys">[[SSH key||SSH kulcs]]</a>[[.|| kell.]]</p></div>{{end}}{{end}}{{end}}{{end}}

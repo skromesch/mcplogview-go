@@ -130,3 +130,18 @@ func TestToolArgumentsValidatedAgainstSchema(t *testing.T) {
 		t.Fatalf("handler ran on invalid input? %v %s", isErr, text)
 	}
 }
+
+// The SDK panics on such a schema. That must only fail the plugin.
+func TestToolWithWrongHeaderAnnotationFailsThePlugin(t *testing.T) {
+	cfg, _ := toolsCfg(t, `return { api_version = 1, setup = function()
+  mcp.tool.register{ name = "hdr", schema = { type = "object", properties = { ids = { type = "array", ["x-mcp-header"] = "Ids" } } },
+    handler = function() end } end }`)
+	cs, rt := connectCfg(t, cfg)
+	st := rt.Plugins().Status()
+	if len(st) != 1 || st[0].OK || !strings.Contains(st[0].Error, "header") {
+		t.Fatalf("status: %+v", st)
+	}
+	if names := toolNames(t, cs); has(names, "hdr") || !has(names, "list_logs") {
+		t.Fatalf("tools: %v", names)
+	}
+}

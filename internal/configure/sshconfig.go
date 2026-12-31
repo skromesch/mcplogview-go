@@ -46,6 +46,28 @@ func ListSSHAliases() []string {
 	return out
 }
 
+// sshWords splits a line of an ssh config file. A word in double quotes may
+// contain spaces.
+func sshWords(line string) []string {
+	var words []string
+	for line = strings.TrimSpace(line); line != ""; line = strings.TrimSpace(line) {
+		end := strings.IndexAny(line, " \t")
+		if line[0] == '"' {
+			if n := strings.IndexByte(line[1:], '"'); n >= 0 {
+				words = append(words, line[1:n+1])
+				line = line[n+2:]
+				continue
+			}
+		}
+		if end < 0 {
+			end = len(line)
+		}
+		words = append(words, line[:end])
+		line = line[end:]
+	}
+	return words
+}
+
 func collectAliases(path, baseDir string, seen map[string]bool, depth int) {
 	if depth > 5 {
 		return
@@ -57,7 +79,7 @@ func collectAliases(path, baseDir string, seen map[string]bool, depth int) {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		fields := strings.Fields(strings.TrimSpace(sc.Text()))
+		fields := sshWords(sc.Text())
 		if len(fields) < 2 {
 			continue
 		}
@@ -70,7 +92,9 @@ func collectAliases(path, baseDir string, seen map[string]bool, depth int) {
 			}
 		case "include":
 			for _, pat := range fields[1:] {
-				if !filepath.IsAbs(pat) {
+				if rest, ok := strings.CutPrefix(pat, "~/"); ok {
+					pat = filepath.Join(filepath.Dir(baseDir), rest) // baseDir is ~/.ssh
+				} else if !filepath.IsAbs(pat) {
 					pat = filepath.Join(baseDir, pat)
 				}
 				matches, _ := filepath.Glob(pat)

@@ -1,0 +1,19 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "where"}}{{template "project-where" .Data.Head}}{{end}}
+{{define "content"}}<h1>[[Local folders and Docker containers||Helyi mappák és Docker-konténerek]]</h1>
+<p>[[The project can read local logs only from the folders and containers listed here. What you remove stops working as soon as you save.||A projekt csak az itt felsorolt mappákból és konténerekből olvashat helyi logot. Amit kiveszel, az a mentéskor azonnal megszűnik.]]</p>
+{{if .Data.Notes}}<ul class="issues">{{range .Data.Notes}}<li class="warn"><code>{{.Path}}</code>: {{.Note}}</li>{{end}}</ul>{{end}}
+<form method="post" action="/admin/projects/{{.Data.Head.Project.ID}}/grants" class="fields">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="digest" value="{{.Data.Digest}}">
+<div class="field"><label for="roots">[[Folders||Mappák]]</label>
+<textarea id="roots" name="roots" class="mono" rows="6" spellcheck="false" aria-describedby="roots-hint">
+{{.Data.Roots}}</textarea>
+<p class="hint" id="roots-hint">[[One full path per line, as the hub sees it, for example /var/log/shop. The hub's data folder is not allowed.||Soronként egy teljes útvonal, ahogy a hub látja, például /var/log/shop. A hub adatmappája nem adható meg.]]</p></div>
+<div class="field"><label for="containers">[[Containers||Konténerek]]</label>
+<textarea id="containers" name="containers" class="mono" rows="4" spellcheck="false" aria-describedby="containers-hint">
+{{.Data.Containers}}</textarea>
+<p class="hint" id="containers-hint">[[One exact container name per line.||Soronként egy pontos konténernév.]]</p></div>
+<div class="actions"><button type="submit" class="primary">[[Save||Mentés]]</button> <a class="button" href="/admin">[[Back to System||Vissza a Rendszer oldalra]]</a></div>
+</form>{{end}}

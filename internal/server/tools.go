@@ -22,7 +22,12 @@ import (
 // Runtime is everything the tool handlers need. Sources and skills settings
 // can be swapped at runtime (config hot reload) without restarting.
 type Runtime struct {
-	Logger  serverlog.Logger
+	Logger serverlog.Logger
+	// MinRemotePoll is the shortest time follow_log waits between two reads of
+	// a source on another host or of a plugin, whatever its caller asks for
+	// (0: no limit). Set it before serving.
+	MinRemotePoll time.Duration
+
 	state   atomic.Pointer[runtimeState]
 	plugins *plugin.Host
 
@@ -37,7 +42,14 @@ type runtimeState struct {
 
 // NewRuntime builds a Runtime serving the enabled sources of cfg.
 func NewRuntime(cfg config.Config, logger serverlog.Logger) *Runtime {
-	rt := &Runtime{Logger: logger, plugins: plugin.NewHost(plugin.Options{Logger: logger, ReservedToolNames: ToolNames})}
+	return NewRuntimeWith(cfg, logger, plugin.Options{})
+}
+
+// NewRuntimeWith is NewRuntime with plugin host options; Logger and
+// ReservedToolNames are set here.
+func NewRuntimeWith(cfg config.Config, logger serverlog.Logger, o plugin.Options) *Runtime {
+	o.Logger, o.ReservedToolNames = logger, ToolNames
+	rt := &Runtime{Logger: logger, plugins: plugin.NewHost(o)}
 	rt.Apply(cfg)
 	return rt
 }
@@ -173,17 +185,26 @@ func New(rt *Runtime) *mcp.Server {
 						read := func(cursor string) (logs.Chunk, error) {
 							return rt.plugins.Read(ctx, in.SourceID, cursor, maxLines)
 						}
-						c, err := followWith(ctx, read, strOr(in.Cursor), time.Duration(timeoutMs)*time.Millisecond, time.Duration(pollMs)*time.Millisecond)
+						c, err := followWith(ctx, read, strOr(in.Cursor), time.Duration(timeoutMs)*time.Millisecond, rt.pollInterval(pollMs, true))
 						return rt.markChunk(in.SourceID, c), err
 					}
 					return nil, unknownSourceError{in.SourceID}
 				}
-				return follow(ctx, src, strOr(in.Cursor), maxLines, time.Duration(timeoutMs)*time.Millisecond, time.Duration(pollMs)*time.Millisecond)
+				return follow(ctx, src, strOr(in.Cursor), maxLines, time.Duration(timeoutMs)*time.Millisecond, rt.pollInterval(pollMs, src.Remote()))
 			})
 		})
 
 	rt.plugins.SetSink(&toolSink{rt: rt, srv: srv})
 	return srv
+}
+
+// pollInterval is the time between two reads of a follow_log call.
+func (rt *Runtime) pollInterval(ms int, remote bool) time.Duration {
+	d := time.Duration(ms) * time.Millisecond
+	if remote {
+		d = max(d, rt.MinRemotePoll)
+	}
+	return d
 }
 
 // follow polls a configured source until lines show up or the timeout /

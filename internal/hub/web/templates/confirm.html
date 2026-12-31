@@ -1,0 +1,11 @@
+{{define "project"}}{{with .Data.Head}}{{template "project-nav" .}}{{end}}{{end}}
+{{define "here"}}{{with .Data.Head}}{{template "project-here" .}}{{end}}{{end}}
+{{define "where"}}{{with .Data.Head}}{{template "project-where" .}}{{end}}{{end}}
+{{define "content"}}<h1>{{.Data.Title}}</h1>
+{{range .Data.Text}}<p>{{.}}</p>
+{{end}}<form method="post" action="{{.Data.Action}}" class="actions">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+{{range .Data.Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+{{end}}<button type="submit" class="danger">{{.Data.Button}}</button>
+<a class="button" href="{{.Data.Back}}">[[Cancel||Mégse]]</a>
+</form>{{end}}

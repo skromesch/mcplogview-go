@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -32,11 +33,18 @@ type Child struct {
 	Leaf                     bool
 }
 
+// source is a root as one instance registered it. The published one belongs
+// to the first instance; a call uses the leased instance's own functions.
 type source struct {
 	root     Root
-	p        *instance
+	p        *pool
 	children *lua.LFunction
 	read     *lua.LFunction
+}
+
+// source returns the instance's own registration of a root its pool published.
+func (p *instance) source(id string) *source {
+	return p.sources[slices.IndexFunc(p.sources, func(s *source) bool { return s.root.ID == id })]
 }
 
 // Roots lists the registered roots in load order.
@@ -78,14 +86,15 @@ func (h *Host) Children(ctx context.Context, sourceID string) ([]Child, error) {
 		return nil, err
 	}
 	var out []Child
-	err = s.p.do(ctx, "children", func(ctx context.Context) error {
-		res, err := s.p.vm.call(ctx, s.children, pathTable(s.p.vm.L, path))
+	err = s.p.do(ctx, "children", func(ctx context.Context, in *instance) error {
+		res, err := in.vm.call(ctx, in.source(s.root.ID).children, pathTable(in.vm.L, path))
 		if err != nil {
 			return err
 		}
 		out, err = parseChildren(first(res))
 		return err
 	})
+	s.p.failed(ctx, "list "+s.root.ID, err, path)
 	return out, err
 }
 
@@ -105,15 +114,16 @@ func (h *Host) Read(ctx context.Context, sourceID, cursor string, maxLines int) 
 		}
 	}
 	var chunk logs.Chunk
-	err = s.p.do(ctx, "read", func(ctx context.Context) error {
-		L := s.p.vm.L
-		res, err := s.p.vm.call(ctx, s.read, pathTable(L, path), toLua(L, state), lua.LNumber(maxLines))
+	err = s.p.do(ctx, "read", func(ctx context.Context, in *instance) error {
+		L := in.vm.L
+		res, err := in.vm.call(ctx, in.source(s.root.ID).read, pathTable(L, path), toLua(L, state), lua.LNumber(maxLines))
 		if err != nil {
 			return err
 		}
 		chunk, err = parseChunk(sourceID, first(res), maxLines)
 		return err
 	})
+	s.p.failed(ctx, "read "+s.root.ID, err, path, state)
 	return chunk, err
 }
 

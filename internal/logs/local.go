@@ -4,6 +4,10 @@ import (
 	"bufio"
 	"io"
 	"os"
+	"path/filepath"
+
+	"github.com/skromesch/mcplogview-go/internal/config"
+	"github.com/skromesch/mcplogview-go/internal/confine"
 )
 
 type localCursor struct {
@@ -15,7 +19,39 @@ type localCursor struct {
 // seeks to the stored offset instead of loading the whole file. The cursor is
 // ignored (restart from 0) when the inode changed or the file got truncated.
 func ReadLocal(path, cursor string, maxLines int) (Chunk, error) {
-	f, err := os.Open(path)
+	return readLocal(config.Source{Path: path}, cursor, maxLines)
+}
+
+// openLocal opens the file of a local source. With a Root the file must lie
+// below it: it is opened through an os.Root, which refuses ".." and symlinks
+// that leave the root without a check-then-open race, and only if it is a
+// regular file. A relative path is taken relative to the root.
+func openLocal(src config.Source) (*os.File, error) {
+	if src.Root == "" {
+		return os.Open(src.Path)
+	}
+	rel := src.Path
+	if filepath.IsAbs(rel) {
+		var err error
+		if rel, err = filepath.Rel(src.Root, rel); err != nil {
+			return nil, err
+		}
+	}
+	r, err := openRoot(src)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	f, _, err := confine.OpenFile(r, rel)
+	return f, err
+}
+
+func openRoot(src config.Source) (*os.Root, error) {
+	return confine.OpenRoot(src.Root, confine.Limits{Forbidden: src.Forbidden})
+}
+
+func readLocal(src config.Source, cursor string, maxLines int) (Chunk, error) {
+	f, err := openLocal(src)
 	if err != nil {
 		return Chunk{}, err
 	}

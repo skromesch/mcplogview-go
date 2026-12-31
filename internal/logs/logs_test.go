@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,15 +136,33 @@ func sshSource() config.Source {
 func withSSH(t *testing.T, fn func(args []string) ([]byte, error)) {
 	t.Helper()
 	old := sshRun
-	sshRun = func(_ context.Context, args []string) ([]byte, error) { return fn(args) }
+	sshRun = func(_ context.Context, args []string) ([]byte, error) {
+		out, err := fn(args)
+		return append(beginOf(args), out...), err
+	}
 	t.Cleanup(func() { sshRun = old })
+}
+
+var beginID = regexp.MustCompile(` BEGIN ([0-9a-f]{32}); `)
+
+// beginOf is the line that the remote command in args prints first.
+func beginOf(args []string) []byte {
+	if m := beginID.FindStringSubmatch(args[len(args)-1]); m != nil {
+		return []byte(beginPrefix + m[1] + "\n")
+	}
+	return nil
+}
+
+// scriptOf is the remote command in args without its random part.
+func scriptOf(args []string) string {
+	return beginID.ReplaceAllString(args[len(args)-1], " BEGIN; ")
 }
 
 func TestBuildSSHArgs(t *testing.T) {
 	s := sshSource()
 	s.StrictHostKeyChecking = true
 	got := strings.Join(BuildSSHArgs(s, "cmd"), " ")
-	want := "-i /k -p 22 -o BatchMode=yes -o StrictHostKeyChecking=yes u@h cmd"
+	want := "-i /k -p 22 -o BatchMode=yes -o StrictHostKeyChecking=yes -- u@h cmd"
 	if got != want {
 		t.Fatalf("got %q want %q", got, want)
 	}
@@ -236,7 +257,7 @@ func TestReadSSHCapKeepsWholeLinesOnly(t *testing.T) {
 func TestReadSSHRangeMatchesReadSSH(t *testing.T) {
 	var scripts []string
 	withSSH(t, func(args []string) ([]byte, error) {
-		scripts = append(scripts, args[len(args)-1])
+		scripts = append(scripts, scriptOf(args))
 		return []byte("__MCPLOGVIEW_SIZE__:12\nl1\nl2\nl3\n"), nil
 	})
 	src := sshSource()
@@ -278,7 +299,7 @@ func TestRunScriptUsesSSHForRemoteSources(t *testing.T) {
 	if err != nil || string(out) != "out" {
 		t.Fatalf("%q %v", out, err)
 	}
-	if got[len(got)-1] != "sh -lc "+shellQuote("echo 'x'") || !strings.Contains(strings.Join(got, " "), "-i /k") {
+	if scriptOf(got) != "sh -lc "+shellQuote(`printf "__MCPLOGVIEW_%s__:%s\n" BEGIN; echo 'x'`) || !strings.Contains(strings.Join(got, " "), "-i /k") {
 		t.Fatalf("args: %q", got)
 	}
 }
@@ -287,7 +308,14 @@ func TestRunScriptUsesSSHForRemoteSources(t *testing.T) {
 func withStream(t *testing.T, fn func(ctx context.Context, name string, args []string, stdout io.Writer) error) {
 	t.Helper()
 	old := streamRun
-	streamRun = fn
+	streamRun = func(ctx context.Context, name string, args []string, stdout io.Writer) error {
+		if name == "ssh" {
+			if _, err := stdout.Write(beginOf(args)); err != nil {
+				return err
+			}
+		}
+		return fn(ctx, name, args, stdout)
+	}
 	t.Cleanup(func() { streamRun = old })
 }
 
@@ -341,7 +369,7 @@ func TestRunScriptLimitExactlyAtLimitSucceeds(t *testing.T) {
 	if err != nil || len(out) != 1000 {
 		t.Fatalf("%d %v", len(out), err)
 	}
-	if gotName != "ssh" || gotArgs[len(gotArgs)-1] != "sh -lc "+shellQuote("echo 'x'") {
+	if gotName != "ssh" || scriptOf(gotArgs) != "sh -lc "+shellQuote(`printf "__MCPLOGVIEW_%s__:%s\n" BEGIN; echo 'x'`) {
 		t.Fatalf("ran %s %q", gotName, gotArgs)
 	}
 }
@@ -419,7 +447,7 @@ func TestBuildSSHArgsMultiplex(t *testing.T) {
 			t.Fatalf("missing %q in %q", w, got)
 		}
 	}
-	if !strings.HasSuffix(got, "u@h cmd") {
+	if !strings.HasSuffix(got, "-- u@h cmd") {
 		t.Fatalf("target and command must stay last: %q", got)
 	}
 	if len(dir)+1+40 > 104 {
@@ -438,13 +466,13 @@ func TestPrepareMuxDir(t *testing.T) {
 	base := t.TempDir()
 
 	fresh := filepath.Join(base, "fresh")
-	if got := prepareMuxDir(fresh); got != fresh {
+	if got := PrepareMuxDir(fresh); got != fresh {
 		t.Fatalf("fresh: %q", got)
 	}
 	if fi, _ := os.Stat(fresh); fi.Mode().Perm() != 0o700 {
 		t.Fatalf("mode %v", fi.Mode())
 	}
-	if got := prepareMuxDir(fresh); got != fresh {
+	if got := PrepareMuxDir(fresh); got != fresh {
 		t.Fatalf("existing good dir: %q", got)
 	}
 
@@ -455,7 +483,7 @@ func TestPrepareMuxDir(t *testing.T) {
 	if err := os.Chmod(open, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := prepareMuxDir(open); got != "" {
+	if got := PrepareMuxDir(open); got != "" {
 		t.Fatalf("wrong mode must fall back: %q", got)
 	}
 
@@ -463,7 +491,7 @@ func TestPrepareMuxDir(t *testing.T) {
 	if err := os.Symlink(fresh, link); err != nil {
 		t.Fatal(err)
 	}
-	if got := prepareMuxDir(link); got != "" {
+	if got := PrepareMuxDir(link); got != "" {
 		t.Fatalf("symlink must fall back: %q", got)
 	}
 
@@ -471,7 +499,7 @@ func TestPrepareMuxDir(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := prepareMuxDir(file); got != "" {
+	if got := PrepareMuxDir(file); got != "" {
 		t.Fatalf("regular file must fall back: %q", got)
 	}
 }
@@ -498,7 +526,7 @@ func TestBuildSSHArgsMultiplexWithoutMuxDir(t *testing.T) {
 	if strings.Contains(got, "Control") {
 		t.Fatalf("no usable mux dir must not add Control options: %q", got)
 	}
-	if !strings.HasSuffix(got, "u@h cmd") {
+	if !strings.HasSuffix(got, "-- u@h cmd") {
 		t.Fatalf("target and command must stay last: %q", got)
 	}
 }
@@ -516,5 +544,196 @@ func TestBuildSSHArgsMultiplexHasServerAlive(t *testing.T) {
 	plain := strings.Join(BuildSSHArgs(sshSource(), "cmd"), " ")
 	if strings.Contains(plain, "ServerAlive") {
 		t.Fatalf("plain source must not get keepalives: %q", plain)
+	}
+}
+
+func TestBuildSSHArgsTargetAfterDoubleDash(t *testing.T) {
+	a := BuildSSHArgs(sshSource(), "cmd")
+	n := len(a)
+	if a[n-3] != "--" || a[n-2] != "u@h" || a[n-1] != "cmd" {
+		t.Fatalf("tail = %q", a[n-3:])
+	}
+}
+
+func TestBuildSSHArgsIsolated(t *testing.T) {
+	s := sshSource()
+	s.Isolated = true
+	s.KnownHostsFile = "/p/known_hosts"
+	got := strings.Join(BuildSSHArgs(s, "cmd"), " ")
+	for _, w := range []string{"-F /dev/null", "-o IdentitiesOnly=yes", "-o UserKnownHostsFile=/p/known_hosts", "-o GlobalKnownHostsFile=/dev/null"} {
+		if !strings.Contains(got, w) {
+			t.Errorf("missing %q in %q", w, got)
+		}
+	}
+	got = strings.Join(BuildSSHArgs(sshSource(), "cmd"), " ")
+	for _, w := range []string{"-F", "IdentitiesOnly", "UserKnownHostsFile", "GlobalKnownHostsFile"} {
+		if strings.Contains(got, w) {
+			t.Errorf("non-isolated args contain %q: %q", w, got)
+		}
+	}
+}
+
+func TestBuildSSHArgsIsolatedAppliesToRemoteDocker(t *testing.T) {
+	s := config.Source{Type: config.SourceDocker, ID: "d", Label: "D", Container: "c", Host: "h", User: "u", Isolated: true}
+	if got := strings.Join(BuildSSHArgs(s, "cmd"), " "); !strings.Contains(got, "-F /dev/null") {
+		t.Fatalf("remote docker must be isolated: %q", got)
+	}
+}
+
+func TestBuildSSHArgsMuxDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("never multiplexes on windows")
+	}
+	s := sshSource()
+	s.Multiplex = true
+	s.MuxDir = "/tmp/a"
+	if got := strings.Join(BuildSSHArgs(s, "cmd"), " "); !strings.Contains(got, "-o ControlPath=/tmp/a/%C") {
+		t.Fatalf("MuxDir not used: %q", got)
+	}
+	s.MuxDir = ""
+	if got := strings.Join(BuildSSHArgs(s, "cmd"), " "); !strings.Contains(got, "-o ControlPath="+defaultMuxDir()+"/%C") {
+		t.Fatalf("shared dir not used: %q", got)
+	}
+}
+
+func TestLocalRoot(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.WriteFile(filepath.Join(root, "a.log"), []byte("A\n"), 0o644))
+	must(os.Mkdir(filepath.Join(root, "sub"), 0o755))
+	must(os.WriteFile(filepath.Join(root, "sub", "b.log"), []byte("B\n"), 0o644))
+	must(os.WriteFile(filepath.Join(outside, "x.log"), []byte("X\n"), 0o644))
+	must(os.WriteFile(filepath.Join(filepath.Dir(root), "x"), []byte("X\n"), 0o644))
+	t.Cleanup(func() { _ = os.Remove(filepath.Join(filepath.Dir(root), "x")) })
+	linked := true
+	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
+		linked = false
+	}
+
+	src := func(p, r string) config.Source {
+		return config.Source{Type: config.SourceLocal, ID: "l", Label: "L", Path: p, Root: r}
+	}
+	for p, want := range map[string]string{filepath.Join(root, "a.log"): "A", filepath.Join(root, "sub", "b.log"): "B"} {
+		c, err := ReadChunk(context.Background(), src(p, root), "", 10)
+		if err != nil || strings.Join(c.Lines, "|") != want {
+			t.Errorf("%s: %+v %v", p, c, err)
+		}
+		if err := Probe(src(p, root)); err != nil {
+			t.Errorf("probe %s: %v", p, err)
+		}
+	}
+	bad := []string{filepath.Join(root, "..", "x"), filepath.Join(outside, "x.log")}
+	if linked {
+		bad = append(bad, filepath.Join(root, "link", "x.log"))
+	}
+	for _, p := range bad {
+		if _, err := ReadChunk(context.Background(), src(p, root), "", 10); err == nil {
+			t.Errorf("read of %s allowed", p)
+		}
+		if Probe(src(p, root)) == nil {
+			t.Errorf("probe of %s allowed", p)
+		}
+	}
+	if linked {
+		p := filepath.Join(root, "link", "x.log")
+		c, err := ReadChunk(context.Background(), src(p, ""), "", 10)
+		if err != nil || strings.Join(c.Lines, "|") != "X" {
+			t.Errorf("without Root a symlink must work: %+v %v", c, err)
+		}
+	}
+}
+
+// sshG returns what ssh would use for these args, per `ssh -G`; it skips the
+// test when ssh is not installed. The remote command is dropped.
+func sshG(t *testing.T, args []string) map[string][]string {
+	t.Helper()
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("ssh not installed")
+	}
+	out, err := exec.Command("ssh", append([]string{"-G"}, args[:len(args)-1]...)...).Output()
+	if err != nil {
+		t.Fatalf("ssh -G %q: %v", args, err)
+	}
+	m := map[string][]string{}
+	for _, l := range strings.Split(string(out), "\n") {
+		if k, v, ok := strings.Cut(l, " "); ok {
+			m[k] = append(m[k], v)
+		}
+	}
+	return m
+}
+
+func isolatedSource() config.Source {
+	s := sshSource()
+	s.Isolated = true
+	s.KnownHostsFile = "/p/known_hosts"
+	return s
+}
+
+func TestIsolatedKeyIsTheOnlyIdentity(t *testing.T) {
+	for name, key := range map[string]string{"set": "/k", "missing": "/nonexistent/key", "empty": ""} {
+		s := isolatedSource()
+		s.IdentityFile = key
+		args := BuildSSHArgs(s, "cmd")
+		if slices.Contains(args, "-i") {
+			t.Errorf("%s: isolated must not use -i: %q", name, args)
+		}
+		g := sshG(t, args)
+		want := "none"
+		if key != "" {
+			want = key
+		}
+		if got := g["identityfile"]; len(got) != 1 || got[0] != want {
+			t.Errorf("%s: identityfile = %q, want only %q", name, got, want)
+		}
+		if g["identityagent"][0] != "none" || g["identitiesonly"][0] != "yes" {
+			t.Errorf("%s: agent/identitiesonly: %v %v", name, g["identityagent"], g["identitiesonly"])
+		}
+	}
+}
+
+func TestIsolatedPathsWithSpaceAndPercent(t *testing.T) {
+	s := isolatedSource()
+	s.IdentityFile = "/a b/k%x"
+	s.KnownHostsFile = "/p q/kh%h"
+	g := sshG(t, BuildSSHArgs(s, "cmd"))
+	// ssh keeps %% in IdentityFile until it is used (then it means '%').
+	if got := g["identityfile"]; len(got) != 1 || got[0] != "/a b/k%%x" {
+		t.Errorf("identityfile = %q", got)
+	}
+	if got := g["userknownhostsfile"]; len(got) != 1 || got[0] != "/p q/kh%h" {
+		t.Errorf("userknownhostsfile = %q", got)
+	}
+}
+
+func TestIsolatedWithoutKnownHostsFailsClosed(t *testing.T) {
+	s := isolatedSource()
+	s.KnownHostsFile = ""
+	g := sshG(t, BuildSSHArgs(s, "cmd"))
+	if g["userknownhostsfile"][0] != "/dev/null" || g["stricthostkeychecking"][0] != "true" {
+		t.Fatalf("known hosts %v strict %v", g["userknownhostsfile"], g["stricthostkeychecking"])
+	}
+}
+
+func TestIsolatedMultiplexNeedsOwnMuxDir(t *testing.T) {
+	s := isolatedSource()
+	s.Multiplex = true
+	got := strings.Join(BuildSSHArgs(s, "cmd"), " ")
+	if strings.Contains(got, "Control") || !strings.Contains(got, "ConnectTimeout=10") {
+		t.Fatalf("no shared mux dir for isolated, keep timeouts: %q", got)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	s.MuxDir = "/tmp/a b/%x"
+	g := sshG(t, BuildSSHArgs(s, "cmd"))
+	if got := g["controlpath"]; len(got) != 1 || !strings.HasPrefix(got[0], "/tmp/a b/%x/") || strings.Contains(got[0], "%C") {
+		t.Fatalf("controlpath = %q", got)
 	}
 }

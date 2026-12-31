@@ -13,6 +13,7 @@ import (
 	lua "github.com/yuin/gopher-lua"
 
 	"github.com/skromesch/mcplogview-go/internal/config"
+	"github.com/skromesch/mcplogview-go/internal/confine"
 )
 
 // maxFSRead caps one mcp.fs.read call (also its default size).
@@ -22,51 +23,156 @@ const maxFSRead = 1 << 20
 const maxFSEntries = 10000
 
 // fsCap is a plugin's read-only filesystem capability. Containment is decided
-// here, in Go: the argument is cleaned, symlinks are resolved, and the result
-// must lie in (or be) one of the configured roots, themselves resolved.
+// here, in Go: a path is resolved to find the configured root it leads into,
+// and then opened through an open handle of that root (os.Root), which nobody
+// can lead out of the root by changing the tree meanwhile.
+//
+// That needs the right to read every folder on the way. Where a path only may
+// be passed through (mode 0711), a plugin whose roots have no limits falls back
+// to opening the resolved path. Then a change of the tree between resolving and
+// opening can lead out, as only somebody with write access to it could do.
 //
 // Local filesystem calls are fast and cannot be cancelled mid-syscall, so
 // this capability does no logging and takes no call context.
-//
-// Known gap: between EvalSymlinks and the open/readdir the tree can change
-// (TOCTOU). Accepted: roots are chosen by the admin and plugins are installed
-// by the admin, so nobody untrusted can race the filesystem here.
 type fsCap struct {
-	roots []string
+	cfg config.PluginFS
+
+	beforeOpen func() // tests change the tree here, between resolving and opening
 }
 
-func newFSCap(cfg config.PluginFS) *fsCap {
-	return &fsCap{roots: cfg.Roots}
+// byPath reports whether a path may be opened as such when its root cannot.
+func (c *fsCap) byPath() bool { return len(c.cfg.Within) == 0 && c.cfg.Forbidden == "" }
+
+func newFSCap(cfg config.PluginFS) *fsCap { return &fsCap{cfg: cfg} }
+
+// fsRoot is a configured root during one call.
+type fsRoot struct {
+	name string   // as configured, cleaned
+	real string   // without links; empty when it cannot be resolved
+	dir  *os.Root // nil when it cannot be opened
+	base string   // the folder of dir, without links: real or, for a root that is a file, the one it is in
 }
 
-// inside reports whether the resolved path p equals or lies under a resolved
-// root. Roots are resolved on each call, so a root created after load works;
-// a root that cannot be resolved matches nothing (only narrows access).
-func (c *fsCap) inside(p string) bool {
-	for _, r := range c.roots {
-		rr, err := filepath.EvalSymlinks(r)
-		if err != nil {
+type fsRoots []fsRoot
+
+// open resolves and opens the roots. That is done for each call, so a root
+// created after load works. A root that is not where the limits of the config
+// want it does not count at all.
+func (c *fsCap) open() fsRoots {
+	var out fsRoots
+	for i, name := range c.cfg.Roots {
+		l := confine.Limits{Forbidden: c.cfg.Forbidden}
+		if i < len(c.cfg.Within) {
+			l.Within = c.cfg.Within[i]
+		}
+		r := fsRoot{name: filepath.Clean(name)}
+		dir, err := confine.OpenRoot(name, l)
+		if errors.Is(err, confine.ErrOutside) {
 			continue
 		}
-		if under(p, rr) {
-			return true
+		if real, err := filepath.EvalSymlinks(name); err == nil {
+			r.real, r.base = real, real
+		}
+		if err == nil {
+			r.dir = dir
+		} else if st, serr := os.Lstat(r.real); serr == nil && st.Mode().IsRegular() {
+			r.base = filepath.Dir(r.real)
+			r.dir, _ = confine.OpenRoot(r.base, l)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (rs fsRoots) close() {
+	for _, r := range rs {
+		if r.dir != nil {
+			r.dir.Close()
 		}
 	}
-	return false
+}
+
+// find returns the first open root that holds the resolved path p, and p
+// relative to it. in is also true when that root cannot be opened.
+func (rs fsRoots) find(p string) (dir *os.Root, rel string, in bool) {
+	for _, r := range rs {
+		if r.real == "" || !under(p, r.real) {
+			continue
+		}
+		in = true
+		if r.dir == nil {
+			continue
+		}
+		if rel, err := filepath.Rel(r.base, p); err == nil {
+			return r.dir, rel, true
+		}
+	}
+	return nil, "", in
+}
+
+func (rs fsRoots) holds(p string) bool {
+	_, _, in := rs.find(p)
+	return in
 }
 
 // lexicallyInside reports whether the cleaned, unresolved path lies under a
 // root as configured or as resolved.
-func (c *fsCap) lexicallyInside(clean string) bool {
-	for _, r := range c.roots {
-		if under(clean, filepath.Clean(r)) {
-			return true
-		}
-		if rr, err := filepath.EvalSymlinks(r); err == nil && under(clean, rr) {
+func (rs fsRoots) lexicallyInside(clean string) bool {
+	for _, r := range rs {
+		if under(clean, r.name) || r.real != "" && under(clean, r.real) {
 			return true
 		}
 	}
 	return false
+}
+
+// mayTell reports whether a plugin may learn why the path cannot be resolved:
+// only when it is written as a path under a root and no link leads it out of
+// there, so that existence elsewhere on disk is not observable.
+func (rs fsRoots) mayTell(clean string) bool {
+	if !rs.lexicallyInside(clean) {
+		return false
+	}
+	real, ok := leadsTo(clean, 40)
+	return !ok || rs.holds(real) || rs.missing(clean)
+}
+
+// missing reports whether the path is under a root that does not exist.
+func (rs fsRoots) missing(clean string) bool {
+	for _, r := range rs {
+		if r.real == "" && under(clean, r.name) {
+			return true
+		}
+	}
+	return false
+}
+
+// leadsTo returns where path would be if what is missing of it existed. ok is
+// false when there are more than the given number of links, as in a loop.
+func leadsTo(path string, links int) (real string, ok bool) {
+	rest := ""
+	for cur := path; ; cur = filepath.Dir(cur) {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(real, rest), true
+		}
+		if to, err := os.Readlink(cur); err == nil {
+			if links == 0 {
+				return "", false
+			}
+			if !filepath.IsAbs(to) {
+				dir, err := filepath.EvalSymlinks(filepath.Dir(cur))
+				if err != nil {
+					return "", false
+				}
+				to = filepath.Join(dir, to)
+			}
+			return leadsTo(filepath.Join(to, rest), links-1)
+		}
+		if cur == filepath.Dir(cur) {
+			return path, true
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+	}
 }
 
 // under reports whether p equals root or is inside it (separator-aware).
@@ -74,33 +180,75 @@ func under(p, root string) bool {
 	return p == root || strings.HasPrefix(p, strings.TrimSuffix(root, string(filepath.Separator))+string(filepath.Separator))
 }
 
-// resolve validates the plugin-supplied path and returns its symlink-free
-// form inside a root. Errors name the argument, never a symlink's target.
-func (c *fsCap) resolve(fn, arg string) (string, error) {
+// place is a resolved path in a root.
+type place struct {
+	real string   // without links
+	dir  *os.Root // the root, nil when it cannot be opened
+	rel  string   // the path below dir
+}
+
+// openFile is confine.OpenFile, and openDir confine.OpenDir, for a place.
+func (c *fsCap) openFile(p place) (*os.File, fs.FileInfo, error) {
+	return c.openPlace(p, confine.OpenFile, fs.FileMode.IsRegular)
+}
+
+func (c *fsCap) openDir(p place) (*os.File, error) {
+	f, _, err := c.openPlace(p, func(r *os.Root, name string) (*os.File, fs.FileInfo, error) {
+		f, err := confine.OpenDir(r, name)
+		return f, nil, err
+	}, fs.FileMode.IsDir)
+	return f, err
+}
+
+func (c *fsCap) openPlace(p place, open func(*os.Root, string) (*os.File, fs.FileInfo, error), want func(fs.FileMode) bool) (*os.File, fs.FileInfo, error) {
+	err := fs.ErrPermission
+	if p.dir != nil {
+		var f *os.File
+		var fi fs.FileInfo
+		if f, fi, err = open(p.dir, p.rel); err == nil {
+			return f, fi, nil
+		}
+	}
+	if !c.byPath() || !errors.Is(err, fs.ErrPermission) {
+		return nil, nil, err
+	}
+	return confine.OpenPath(p.real, want)
+}
+
+// resolve finds the root that the plugin-supplied path leads into and the path
+// below it, without links. Errors name the argument, never a symlink's target.
+func (c *fsCap) resolve(rs fsRoots, fn, arg string) (place, error) {
+	fail := func(why string) (place, error) {
+		return place{}, errors.New("mcp.fs." + fn + ": " + why)
+	}
 	if strings.IndexByte(arg, 0) >= 0 {
-		return "", errors.New("mcp.fs." + fn + ": path contains a NUL byte")
+		return fail("path contains a NUL byte")
 	}
 	if !filepath.IsAbs(arg) {
-		return "", errors.New("mcp.fs." + fn + ": path must be absolute: " + quoteArg(arg))
+		return fail("path must be absolute: " + quoteArg(arg))
 	}
 	clean := filepath.Clean(arg)
 	p, err := filepath.EvalSymlinks(clean)
 	if err != nil {
-		// Only a path lexically under a root may learn why it failed; any
-		// other path gets the containment error, so existence elsewhere on
-		// disk is not observable.
-		if !c.lexicallyInside(clean) {
-			return "", errors.New("mcp.fs." + fn + ": path outside the allowed roots: " + quoteArg(arg))
+		if !rs.mayTell(clean) {
+			return fail("path outside the allowed roots: " + quoteArg(arg))
 		}
 		if errors.Is(err, fs.ErrNotExist) {
-			return "", errors.New("mcp.fs." + fn + ": no such file or directory: " + quoteArg(arg))
+			return fail("no such file or directory: " + quoteArg(arg))
 		}
-		return "", errors.New("mcp.fs." + fn + ": cannot access " + quoteArg(arg))
+		return fail("cannot access " + quoteArg(arg))
 	}
-	if !c.inside(p) {
-		return "", errors.New("mcp.fs." + fn + ": path outside the allowed roots: " + quoteArg(arg))
+	dir, rel, in := rs.find(p)
+	if !in {
+		return fail("path outside the allowed roots: " + quoteArg(arg))
 	}
-	return p, nil
+	if dir == nil && !c.byPath() {
+		return fail("cannot access " + quoteArg(arg))
+	}
+	if c.beforeOpen != nil {
+		c.beforeOpen()
+	}
+	return place{real: p, dir: dir, rel: rel}, nil
 }
 
 func quoteArg(s string) string { return strconv.Quote(s) }
@@ -108,18 +256,20 @@ func quoteArg(s string) string { return strconv.Quote(s) }
 // luaList implements mcp.fs.list(dir) -> array of {name, dir}, sorted by name.
 func (c *fsCap) luaList(L *lua.LState) int {
 	arg := L.CheckString(1)
-	p, err := c.resolve("list", arg)
+	roots := c.open()
+	defer roots.close()
+	at, err := c.resolve(roots, "list", arg)
 	if err != nil {
 		L.RaiseError("%s", err.Error())
 		return 0
 	}
-	if fi, err := os.Stat(p); err != nil || !fi.IsDir() {
-		L.RaiseError("mcp.fs.list: not a directory: %s", quoteArg(arg))
+	d, err := c.openDir(at)
+	if errors.Is(err, fs.ErrPermission) {
+		L.RaiseError("mcp.fs.list: cannot read %s", quoteArg(arg))
 		return 0
 	}
-	d, err := os.Open(p)
 	if err != nil {
-		L.RaiseError("mcp.fs.list: cannot read %s", quoteArg(arg))
+		L.RaiseError("mcp.fs.list: not a directory: %s", quoteArg(arg))
 		return 0
 	}
 	defer d.Close()
@@ -146,10 +296,8 @@ func (c *fsCap) luaList(L *lua.LState) int {
 		if e.Type()&fs.ModeSymlink != 0 {
 			// Follow a link only if its target is inside a root.
 			isDir = false
-			if t, err := filepath.EvalSymlinks(filepath.Join(p, e.Name())); err == nil && c.inside(t) {
-				if fi, err := os.Stat(t); err == nil && fi.IsDir() {
-					isDir = true
-				}
+			if t, err := filepath.EvalSymlinks(filepath.Join(arg, e.Name())); err == nil {
+				isDir = c.isDir(roots, t)
 			}
 		}
 		row := L.NewTable()
@@ -159,6 +307,23 @@ func (c *fsCap) luaList(L *lua.LState) int {
 	}
 	L.Push(out)
 	return 1
+}
+
+// isDir reports whether the resolved path is a folder in a root.
+func (c *fsCap) isDir(rs fsRoots, path string) bool {
+	dir, rel, in := rs.find(path)
+	if !in {
+		return false
+	}
+	err := fs.ErrPermission
+	var fi fs.FileInfo
+	if dir != nil {
+		fi, err = dir.Stat(rel)
+	}
+	if errors.Is(err, fs.ErrPermission) && c.byPath() {
+		fi, err = os.Lstat(path)
+	}
+	return err == nil && fi.IsDir()
 }
 
 // luaRead implements mcp.fs.read(path, offset, max_bytes) -> {data, size}.
@@ -174,30 +339,23 @@ func (c *fsCap) luaRead(L *lua.LState) int {
 		L.RaiseError("mcp.fs.read: max_bytes must be between 1 and %d", maxFSRead)
 		return 0
 	}
-	p, err := c.resolve("read", arg)
+	roots := c.open()
+	defer roots.close()
+	at, err := c.resolve(roots, "read", arg)
 	if err != nil {
 		L.RaiseError("%s", err.Error())
 		return 0
 	}
-	// Check the type before opening: open(2) on a FIFO blocks forever and on
-	// a device node can have side effects. Then open without following links
-	// and without blocking, and confirm it is still the file we checked.
-	pre, err := os.Stat(p)
-	if err != nil || !pre.Mode().IsRegular() {
-		L.RaiseError("mcp.fs.read: not a regular file: %s", quoteArg(arg))
-		return 0
-	}
-	f, err := os.OpenFile(p, os.O_RDONLY|openExtraFlags, 0)
-	if err != nil {
+	f, fi, err := c.openFile(at)
+	if errors.Is(err, fs.ErrPermission) {
 		L.RaiseError("mcp.fs.read: cannot open %s", quoteArg(arg))
 		return 0
 	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() || !os.SameFile(pre, fi) {
+	if err != nil {
 		L.RaiseError("mcp.fs.read: not a regular file: %s", quoteArg(arg))
 		return 0
 	}
+	defer f.Close()
 	size := fi.Size()
 	var data []byte
 	if int64(off) < size {

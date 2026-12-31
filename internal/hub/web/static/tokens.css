@@ -1,0 +1,77 @@
+/* Design tokens: colours, type and measures. Nothing here knows the program.
+   See docs/design-language.md. */
+@font-face { font-family: "Instrument Sans"; src: url(fonts/instrument-sans-latin.woff2) format("woff2"); font-weight: 400 700; font-stretch: 75% 100%; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Instrument Sans"; src: url(fonts/instrument-sans-latin-ext.woff2) format("woff2"); font-weight: 400 700; font-stretch: 75% 100%; font-display: swap; unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0; }
+@font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono-latin.woff2) format("woff2"); font-weight: 400 700; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "JetBrains Mono"; src: url(fonts/jetbrains-mono-latin-ext.woff2) format("woff2"); font-weight: 400 700; font-display: swap; unicode-range: U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0; }
+
+:root {
+  color-scheme: light dark;
+
+  /* Grounds */
+  --rail: #22304a;
+  --rail-on: #3d4960;
+  --list: #e9edf3;
+  --surface: #fbfcfe;
+  --field: #ffffff;
+
+  /* Text */
+  --ink: #18233a;
+  --muted: #5b6881;
+  --on-rail: #ffffff;
+  --rail-ink: #dbe3f2;
+  --rail-muted: #9fb0cd;
+
+  /* Lines: edge is for fields and must stand out, line only divides */
+  --line: #d3dae6;
+  --edge: #76839c;
+
+  /* The selected item of a list, and nothing else */
+  --select: #ffc94d;
+  --on-select: #2a1f00;
+
+  /* The one main button of a page */
+  --primary: #22304a;
+  --on-primary: #ffffff;
+
+  /* States: the plain ones for marks, -text for words */
+  --ok: #15835a;
+  --ok-text: #117350;
+  --warn: #a86800;
+  --warn-text: #8f5800;
+  --bad: #c62d3f;
+
+  --sans: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --size-title: 2rem;
+  --size-heading: 1.0625rem;
+  --size-text: .9375rem;
+  --size-small: .875rem;
+  --size-code: .8125rem;
+
+  --rail-width: 200px;
+  --list-width: 380px;
+  --radius: 7px;
+  --radius-large: 9px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --rail: #0c1322;
+    --rail-on: #2a303d;
+    --list: #141d30;
+    --surface: #1a2439;
+    --field: #141d30;
+    --ink: #e8edf7;
+    --muted: #98a5bd;
+    --line: #2b3853;
+    --edge: #6d7d9e;
+    --primary: #ffc94d;
+    --on-primary: #2a1f00;
+    --ok: #4fd09c;
+    --ok-text: #4fd09c;
+    --warn: #f3b140;
+    --warn-text: #f3b140;
+    --bad: #ff7a8a;
+  }
+}

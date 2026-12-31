@@ -1,0 +1,20 @@
+{
+  "description": {
+    "en": "Shows the files of one folder as logs and counts their lines",
+    "hu": "Egy mappa fájljait logokként mutatja, és megszámolja a soraikat"
+  },
+  "options": {
+    "dir": {
+      "type": "string",
+      "required": true,
+      "title": { "en": "Folder with the logs", "hu": "A logok mappája" },
+      "description": {
+        "en": "Full path. The plugin must also be allowed to read this folder.",
+        "hu": "Teljes útvonal. Azt is engedélyezni kell, hogy a plugin olvassa ezt a mappát."
+      },
+      "example": "/var/log/myapp",
+      "pattern": "^/"
+    }
+  },
+  "needs": { "fs": {} }
+}

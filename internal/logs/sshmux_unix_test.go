@@ -24,7 +24,7 @@ func TestPrepareMuxDirNoChmodOnRacedExistingDir(t *testing.T) {
 		}
 		return os.Mkdir(name, 0o700) // EEXIST, as in the race
 	}
-	if got := prepareMuxDir(dir); got != "" {
+	if got := PrepareMuxDir(dir); got != "" {
 		t.Fatalf("raced 0755 dir must fall back, got %q", got)
 	}
 	fi, err := os.Lstat(dir)
@@ -39,7 +39,7 @@ func TestPrepareMuxDirNoChmodOnRacedExistingDir(t *testing.T) {
 // A directory we created ourselves is fixed up to 0700 and used.
 func TestPrepareMuxDirFreshDirCreated0700(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "fresh")
-	if got := prepareMuxDir(dir); got != dir {
+	if got := PrepareMuxDir(dir); got != dir {
 		t.Fatalf("fresh dir: %q", got)
 	}
 	fi, err := os.Lstat(dir)

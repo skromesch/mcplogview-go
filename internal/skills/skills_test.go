@@ -89,3 +89,43 @@ func TestFromText(t *testing.T) {
 		t.Fatalf("%+v", f)
 	}
 }
+
+func TestConfinedSkills(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "skills")
+	_ = os.MkdirAll(dir, 0o755)
+	_ = os.WriteFile(filepath.Join(base, "other.md"), []byte("secret"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "app.md"), []byte("---\nname: n\n---\nHello"), 0o644)
+	cfg := config.Defaults()
+	cfg.SkillsDir = dir
+	cfg.ConfineSkills = true
+
+	if p := Load(config.Source{Type: "local", ID: "app", Label: "App"}, cfg); p.Origin != "file" || p.RenderedMarkdown != "Hello" {
+		t.Fatalf("%+v", p)
+	}
+	if p := Load(config.Source{Type: "local", ID: "../other", Label: "O"}, cfg); p.Origin != "fallback" || strings.Contains(p.RenderedMarkdown, "secret") {
+		t.Fatalf("%+v", p)
+	}
+	if err := os.Symlink(filepath.Join(base, "other.md"), filepath.Join(dir, "link.md")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	if p := Load(config.Source{Type: "local", ID: "link", Label: "L"}, cfg); p.Origin != "fallback" {
+		t.Fatalf("symlink escaped: %+v", p)
+	}
+	cfg.ConfineSkills = false
+	if p := Load(config.Source{Type: "local", ID: "link", Label: "L"}, cfg); p.Origin != "file" {
+		t.Fatalf("unconfined symlink must still load: %+v", p)
+	}
+}
+
+func TestMissingSkillWarningHasNoPath(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.SkillsDir = t.TempDir()
+	for _, confine := range []bool{false, true} {
+		cfg.ConfineSkills = confine
+		p := Load(config.Source{Type: "local", ID: "app", Label: "App"}, cfg)
+		if len(p.Warnings) != 1 || p.Warnings[0] != "skill file not found: app.md" {
+			t.Fatalf("confine=%v %v", confine, p.Warnings)
+		}
+	}
+}

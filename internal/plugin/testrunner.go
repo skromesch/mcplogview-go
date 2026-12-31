@@ -88,6 +88,7 @@ type testFile struct {
 // caseState is what a case created; it is discarded after the case.
 type caseState struct {
 	backend *localBackend
+	http    *fakeAPI
 	hosts   []*Host
 	dirs    []string
 }
@@ -120,7 +121,7 @@ func (r *testFile) runCase(ctx context.Context, v *vm, c testCase) error {
 	if err != nil {
 		return err
 	}
-	st := &caseState{backend: &localBackend{work: work, down: map[string]bool{}}, dirs: []string{work}}
+	st := &caseState{backend: &localBackend{work: work, down: map[string]bool{}}, http: newFakeAPI(), dirs: []string{work}}
 	r.cur = st
 	defer func() {
 		r.cur = nil
@@ -173,6 +174,10 @@ func (r *testFile) install(L *lua.LState) {
 			b.mu.Lock()
 			b.down[L.CheckString(1)] = true
 			b.mu.Unlock()
+			return 0
+		},
+		"http": func(L *lua.LState) int {
+			r.state(L, "test.http").http.set(L, L.CheckFunction(1))
 			return 0
 		},
 		"write": func(L *lua.LState) int {
@@ -364,7 +369,7 @@ func (r *testFile) luaLoad(L *lua.LState) int {
 			}
 		}
 	}
-	h := NewHost(Options{SSH: st.backend, ReservedToolNames: r.opts.ReservedToolNames})
+	h := NewHost(Options{SSH: st.backend, HTTP: st.http, ReservedToolNames: r.opts.ReservedToolNames})
 	st.hosts = append(st.hosts, h)
 	h.Reload(config.Config{PluginDirs: []string{filepath.Dir(r.pluginDir)}, Plugins: []config.PluginRef{ref}})
 	L.Push(r.handle(L, h, ref.Name))

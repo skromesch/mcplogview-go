@@ -27,7 +27,7 @@ func printTransport(w io.Writer, t config.Transport, showToken bool) {
 		fmt.Fprintln(w, "        (each agent starts its own mcplogview process; no network port)")
 		return
 	}
-	fmt.Fprintf(w, "listen: %s:%d%s\n", t.Host, t.Port, t.Path)
+	fmt.Fprintf(w, "listen: %s%s\n", t.Addr(), t.Path)
 	tok := maskToken(t.AuthToken)
 	if showToken && t.AuthToken != "" {
 		tok = t.AuthToken
@@ -95,10 +95,11 @@ func applyTransport(file *configure.File, c transportChange) (next config.Transp
 	if c.path != "" {
 		next.Path, changes["path"] = c.path, c.path
 	}
-	if c.allowNoAuth {
-		next.AllowNoAuth, changes["allowNoAuth"] = true, true
+	if c.path != "" || next.Mode != config.TransportStdio {
+		if err := config.CheckURLPath(next.Path); err != nil {
+			return cur, false, usageErr("%v", err)
+		}
 	}
-
 	switch {
 	case c.noToken:
 		next.AuthToken, changes["authToken"] = "", nil
@@ -109,6 +110,16 @@ func applyTransport(file *configure.File, c transportChange) (next config.Transp
 		}
 		next.AuthToken, changes["authToken"] = tok, tok
 		generated = true
+	}
+
+	// The permission to run without a token is only kept where it is needed.
+	// Anywhere else it would silently take effect later, when the address or
+	// the token changes.
+	switch {
+	case next.AuthToken != "" || next.IsLoopback():
+		next.AllowNoAuth, changes["allowNoAuth"] = false, nil
+	case c.allowNoAuth:
+		next.AllowNoAuth, changes["allowNoAuth"] = true, true
 	}
 
 	if next.Mode != config.TransportStdio && !next.IsLoopback() && next.AuthToken == "" && !next.AllowNoAuth {
@@ -168,6 +179,11 @@ func runTransport(args []string, stdout, stderr io.Writer) int {
 	}
 
 	next, generated, err := applyTransport(file, c)
+	for try := 1; errors.Is(err, configure.ErrChanged) && try < 5; try++ {
+		if file, err = configure.Open(target); err == nil {
+			next, generated, err = applyTransport(file, c)
+		}
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "mcplogview:", err)
 		if errors.Is(err, errUsage) {
@@ -180,6 +196,9 @@ func runTransport(args []string, stdout, stderr io.Writer) int {
 	printTransport(stdout, next, generated || *showTok)
 	if generated {
 		fmt.Fprintln(stdout, "\nA new token was generated. Clients must send it as: Authorization: Bearer <token>")
+	}
+	if c.allowNoAuth && !next.AllowNoAuth {
+		fmt.Fprintln(stdout, "\nNote: allowNoAuth was not saved; it only applies to a network address without a token.")
 	}
 	fmt.Fprintln(stdout, "\nNote: a running server needs a restart for mode/host/port/path changes; the token is picked up live.")
 	if next.Mode != config.TransportStdio {

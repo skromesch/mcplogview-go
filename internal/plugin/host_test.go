@@ -2,8 +2,11 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -417,5 +420,104 @@ end }`)
 	_, err := h.Read(context.Background(), "flat", "", 10)
 	if err == nil || !strings.Contains(err.Error(), "flat.lua:3:") || strings.Contains(err.Error(), dir) {
 		t.Fatalf("call error must use the relative chunk name: %v", err)
+	}
+}
+
+func TestRegistered(t *testing.T) {
+	dir := t.TempDir()
+	writePlugin(t, dir, "one", `return { api_version = 1, setup = function()
+  mcp.source.register{ id = "tree", label = "Tree", description = "D", hint = "H", children = function() error("ran") end, read = function() error("ran") end }
+  mcp.skill.register{ source = "tree", text = "Read it" }
+  mcp.tool.register{ name = "ask", description = "Asks", schema = { properties = { day = { type = "string" } } }, handler = function() error("ran") end }
+end }`)
+	writePlugin(t, dir, "quiet", `return { api_version = 1 }`)
+	writePlugin(t, dir, "taken", rootPlugin("tree"))
+	writePlugin(t, dir, "off", rootPlugin("off"))
+	no := false
+	cfg := plugins(dir, config.PluginRef{Name: "one"}, config.PluginRef{Name: "quiet"}, config.PluginRef{Name: "taken"}, config.PluginRef{Name: "off", Enabled: &no})
+	h := newTestHost(t, cfg)
+	want := Registered{
+		Plugins: []string{"one", "quiet"},
+		Roots:   []Root{{ID: "tree", Label: "Tree", Description: "D", Hint: "H", Plugin: "one"}},
+		Skills:  map[string]string{"tree": "Read it"},
+		Tools:   []ToolDef{{Name: "ask", Description: "Asks", Plugin: "one", Schema: map[string]any{"type": "object", "properties": map[string]any{"day": map[string]any{"type": "string"}}}}},
+	}
+	got := h.Registered()
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v", got)
+	}
+	got.Skills["tree"] = "changed" // only the copy
+	if text, _ := h.Skill("tree"); text != "Read it" {
+		t.Errorf("the skill is now %q", text)
+	}
+	cfg.Plugins[0].Enabled = &no
+	h.Reload(cfg)
+	if got := h.Registered(); !slices.Equal(got.Plugins, []string{"quiet", "taken"}) || len(got.Roots) != 1 || got.Roots[0].Plugin != "taken" || len(got.Tools)+len(got.Skills) != 0 {
+		t.Errorf("after a reload: %+v", got)
+	}
+	h.Close()
+	if got := h.Registered(); !reflect.DeepEqual(got, Registered{}) {
+		t.Errorf("after Close: %+v", got)
+	}
+}
+
+// A taken id or name is told apart from the errors of the plugin's own code,
+// with the text that was there before.
+func TestTakenIDs(t *testing.T) {
+	dir := t.TempDir()
+	tool := func(name, more string) string {
+		return `return { api_version = 1, setup = function() mcp.tool.register{ name = "` + name + `", handler = function() end } ` + more + ` end }`
+	}
+	writePlugin(t, dir, "first", `return { api_version = 1, setup = function()
+  mcp.source.register{ id = "tree", children = function() end, read = function() end }
+  mcp.tool.register{ name = "ask", handler = function() end }
+end }`)
+	writePlugin(t, dir, "own", rootPlugin("web"))
+	writePlugin(t, dir, "root", rootPlugin("tree"))
+	writePlugin(t, dir, "tool", tool("ask", ""))
+	writePlugin(t, dir, "builtin", tool("read_log_chunk", ""))
+	writePlugin(t, dir, "twice", tool("x", `mcp.tool.register{ name = "x", handler = function() end }`))
+	// It got over the taken name, and failed for another reason.
+	writePlugin(t, dir, "other", `return { api_version = 1, setup = function()
+  pcall(mcp.tool.register, { name = "ask", handler = function() end })
+  error("boom")
+end }`)
+	writePlugin(t, dir, "copes", `return { api_version = 1, setup = function()
+  pcall(mcp.tool.register, { name = "ask", handler = function() end })
+end }`)
+	names := []string{"first", "own", "root", "tool", "builtin", "twice", "other", "copes"}
+	var refs []config.PluginRef
+	for _, n := range names {
+		refs = append(refs, config.PluginRef{Name: n})
+	}
+	cfg := plugins(dir, refs...)
+	cfg.Sources = []config.Source{{ID: "web", Disabled: true}}
+	h := NewHost(Options{ReservedToolNames: []string{"read_log_chunk"}})
+	t.Cleanup(h.Close)
+	h.Reload(cfg)
+	want := map[string]*TakenError{
+		"own":     {What: "source", ID: "web", By: Owner{OwnerSource, "web"}},
+		"root":    {What: "source", ID: "tree", By: Owner{OwnerPlugin, "first"}},
+		"tool":    {What: "tool", ID: "ask", By: Owner{OwnerPlugin, "first"}},
+		"builtin": {What: "tool", ID: "read_log_chunk", By: Owner{OwnerBuiltin, "read_log_chunk"}},
+	}
+	texts := map[string]string{
+		"own":     `mcp.source.register: id "web" is already used by configured source web`,
+		"root":    `mcp.source.register: id "tree" is already used by plugin first`,
+		"tool":    `mcp.tool.register: name "ask" is already used by plugin first`,
+		"builtin": `mcp.tool.register: name "read_log_chunk" is already used by built-in tool read_log_chunk`,
+	}
+	for _, n := range names {
+		st := statusOf(t, h, n)
+		if ok := n == "first" || n == "copes"; st.OK != ok {
+			t.Errorf("%s: %+v", n, st)
+		}
+		var got *TakenError
+		if errors.As(st.Err, &got) != (want[n] != nil) {
+			t.Errorf("%s: %v", n, st.Err)
+		}
+		if w := want[n]; w != nil && got != nil && (got.What != w.What || got.ID != w.ID || got.By != w.By || !strings.HasSuffix(st.Error, texts[n])) {
+			t.Errorf("%s: %+v, %s", n, got, st.Error)
+		}
 	}
 }

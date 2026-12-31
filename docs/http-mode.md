@@ -76,11 +76,16 @@ For other clients add an HTTP server with that URL and header. The exact JSON sh
 
 - **A non-loopback address requires a token.** Without one `mcplogview serve` refuses to start:
 
-  ```
+  ```text
   refusing to listen on 0.0.0.0 without an auth token: set one with `mcplogview transport --new-token` ...
   ```
 
   On a trusted network you can override this with `--allow-no-auth` (`allowNoAuth` in the config).
+  `transport` and `configure` save it only for a network address without a token, and remove it again once
+  there is a token or the address is local.
+- **A running server judges by the address it really listens on.** If its token is removed while it listens on the
+  network, it answers every request with `403 Forbidden` until there is a new token or it is restarted, whatever the
+  config says about `host` and `allowNoAuth`. `allowNoAuth` only counts for a server that was started without a token.
 - On a loopback address (`127.0.0.1`) a token is optional, but switching to HTTP creates one anyway.
 - Requests without a valid token get `401 Unauthorized`. The scheme must be `Bearer`.
 - The token is compared in constant time and is never written to the self-log.

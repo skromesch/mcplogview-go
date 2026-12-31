@@ -1,0 +1,16 @@
+{{define "kind"}}{{if .Data.List.Groups}}{{template "split" .Data.List}}{{else}}page{{end}}{{end}}
+{{define "problems"}}<h2>[[Needs attention||Ahol gond van]]</h2>
+<dl class="facts" data-keep>
+{{range .}}<div><dt><a href="{{.URL}}">{{.Name}}</a></dt><dd><span class="status {{.Dot}}">{{.Note}}</span></dd></div>
+{{end}}</dl>{{end}}
+{{define "list"}}{{if .Data.List.Groups}}{{/* Twice in the page, app.css shows one: before the list on phones, else in the details. */}}
+{{if and .Data.List.Total .Data.Problems}}<section class="problems first" aria-label="[[Needs attention||Ahol gond van]]">{{template "problems" .Data.Problems}}</section>{{end}}
+{{template "list-column" .Data.List}}{{end}}{{end}}
+{{define "content"}}{{if .Data.List.Groups}}<div class="blank">
+{{if .Data.List.Total}}<p>[[Choose a project from the list to see its status and how to connect it to Claude Code.||Válassz egy projektet a listából: itt nyílik meg az állapota és az, hogyan kötheted be a Claude Code-ba.]]</p>
+<p class="muted">[[To connect you also need a||A bekötéshez egy]] <a href="/tokens">token</a>[[. One token works for all your projects.|| is kell. Egy token az összes projektedhez jó.]]</p>
+{{if .Data.Problems}}<section class="problems" aria-label="[[Needs attention||Ahol gond van]]">{{template "problems" .Data.Problems}}</section>{{end}}
+{{else}}<p>[[There are no projects yet. New project, in the list, opens the form for one on the page of its group.||Még nincs projekt. A listában az Új projekt nyitja meg az űrlapot a csoport oldalán.]]</p>{{end}}
+</div>{{else}}<h1>[[Projects||Projektek]]</h1>
+{{if .User.SysAdmin}}<p>[[There are no groups yet. Projects belong to groups, so start with one.||Még nincs csoport. A projektek csoportokba tartoznak, ezért azzal kezdd.]]</p><p><a class="button primary" href="/admin">[[Create group||Csoport létrehozása]]</a></p>
+{{else}}<p>[[You do not have access to any project yet.||Még nincs hozzáférésed egyetlen projekthez sem.]]</p><p class="muted">[[Ask the administrator of the project for a role, and tell them which provider and address you sign in with||Kérj szerepet a projekt adminjától, és add meg neki, melyik szolgáltatóval és milyen címmel lépsz be]]{{if .User.Email}}: {{.User.Email}}{{end}}.</p>{{end}}{{end}}{{end}}

@@ -1,5 +1,6 @@
 /dist/
 /mcplogview
+/mcplogview-hub
 /mcplogview.json
 *.log
 .codegraph/

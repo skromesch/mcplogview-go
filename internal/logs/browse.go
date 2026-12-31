@@ -26,46 +26,59 @@ type Container struct {
 // ListDir lists dir on the machine described by loc (local when loc has no
 // Host). Directories come first, then files, each alphabetically.
 func ListDir(loc config.Source, dir string) ([]DirEntry, error) {
+	if loc.Host != "" {
+		return listRemote(context.Background(), loc, dir, RunScript)
+	}
 	var entries []DirEntry
-	if loc.Host == "" {
-		items, err := os.ReadDir(dir)
-		if err != nil {
-			return nil, err
-		}
-		for _, it := range items {
-			isDir := it.IsDir()
-			if it.Type()&os.ModeSymlink != 0 {
-				if st, err := os.Stat(filepath.Join(dir, it.Name())); err == nil {
-					isDir = st.IsDir()
-				}
+	items, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range items {
+		isDir := it.IsDir()
+		if it.Type()&os.ModeSymlink != 0 {
+			if st, err := os.Stat(filepath.Join(dir, it.Name())); err == nil {
+				isDir = st.IsDir()
 			}
-			entries = append(entries, DirEntry{Name: it.Name(), IsDir: isDir})
 		}
-	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), sshTimeout)
-		defer cancel()
-		out, err := RunScript(ctx, loc, fmt.Sprintf(`LC_ALL=C ls -1Ap -- %s`, shellQuote(dir)))
-		if err != nil {
-			return nil, err
+		entries = append(entries, DirEntry{Name: it.Name(), IsDir: isDir})
+	}
+	sortEntries(entries)
+	return entries, nil
+}
+
+func listRemote(ctx context.Context, loc config.Source, dir string, run runner) ([]DirEntry, error) {
+	var entries []DirEntry
+	ctx, cancel := context.WithTimeout(ctx, sshTimeout)
+	defer cancel()
+	// ls marks only real folders with a slash; links to folders get theirs here.
+	out, err := run(ctx, loc, fmt.Sprintf(`DIR=%s; OUT=$(LC_ALL=C ls -1Ap -- "$DIR") || exit; `+
+		`printf '%%s\n' "$OUT" | while IFS= read -r N; do `+
+		`case $N in ''|*/) ;; *) if [ -d "$DIR/$N" ]; then N=$N/; fi;; esac; printf '%%s\n' "$N"; done`, shellQuote(dir)))
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range strings.Split(string(out), "\n") {
+		if l == "" {
+			continue
 		}
-		for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			if l == "" {
-				continue
-			}
-			if strings.HasSuffix(l, "/") {
-				entries = append(entries, DirEntry{Name: strings.TrimSuffix(l, "/"), IsDir: true})
-			} else {
-				entries = append(entries, DirEntry{Name: l})
-			}
+		if strings.HasSuffix(l, "/") {
+			entries = append(entries, DirEntry{Name: strings.TrimSuffix(l, "/"), IsDir: true})
+		} else {
+			entries = append(entries, DirEntry{Name: l})
 		}
 	}
+	sortEntries(entries)
+	return entries, nil
+}
+
+func sortEntries(entries []DirEntry) {
 	sort.SliceStable(entries, func(i, j int) bool {
 		if entries[i].IsDir != entries[j].IsDir {
 			return entries[i].IsDir
 		}
 		return entries[i].Name < entries[j].Name
 	})
-	return entries, nil
 }
 
 // ParentDir returns the parent of a slash-separated path ("/" stays "/").

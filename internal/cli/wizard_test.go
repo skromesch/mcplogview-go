@@ -52,7 +52,7 @@ func TestWizardAddLocalFileThroughBrowser(t *testing.T) {
 		"",        // label: default
 		"my logs", // description
 		"",        // hint
-		"8",       // menu: quit (add, toggle, remove, test, server, register, plugins, quit)
+		"9",       // menu: quit (add, edit, toggle, remove, test, server, register, plugins, quit)
 	))
 	if code != 0 {
 		t.Fatalf("exit %d\n%s", code, out)
@@ -93,7 +93,7 @@ func TestWizardRejectsDuplicateIDAndOffersSaveAnywayForBadSource(t *testing.T) {
 		"",  // label
 		"",  // description
 		"",  // hint
-		"8", // quit
+		"9", // quit
 	))
 	if code != 0 || !strings.Contains(out, "Editing ") {
 		t.Fatalf("exit %d\n%s", code, out)
@@ -197,7 +197,7 @@ func TestWizardAddsDockerContainerFromList(t *testing.T) {
 		"",                // label
 		"",                // description
 		"",                // hint
-		"8",               // quit
+		"9",               // quit
 	))
 	if code != 0 || !strings.Contains(out, "✓ reachable and readable") {
 		t.Fatalf("exit %d\n%s", code, out)
@@ -220,9 +220,9 @@ func TestWizardTogglesSources(t *testing.T) {
 		{"id":"a","label":"A","path":"/etc/hosts"},
 		{"id":"b","label":"B","path":"/etc/hosts","disabled":true}]}`), 0o644)
 
-	// menu: 2 = "Switch sources on / off". Plain mode toggles one number per
+	// menu: 3 = "Switch sources on / off". Plain mode toggles one number per
 	// prompt and ends with 0: switch a off (1), b on (2).
-	code, out := runWizard(t, answers("2", "1", "2", "0", "8"))
+	code, out := runWizard(t, answers("3", "1", "2", "0", "9"))
 	if code != 0 {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
@@ -245,7 +245,7 @@ func TestWizardToggleWithoutChangesWritesNothing(t *testing.T) {
 	orig := `{"sources":[{"id":"a","label":"A","path":"/etc/hosts"}]}`
 	_ = os.WriteFile(p, []byte(orig), 0o644)
 
-	code, out := runWizard(t, answers("2", "0", "8"))
+	code, out := runWizard(t, answers("3", "0", "9"))
 	if code != 0 || !strings.Contains(out, "(no changes)") {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
@@ -348,9 +348,9 @@ func TestWizardPluginsListAndToggle(t *testing.T) {
 	_ = os.WriteFile(p, []byte(`{"sources":[{"id":"a","label":"A","path":"/etc/hosts"}],
 		"plugins":[{"name":"one"},{"name":"two","enabled":false}]}`), 0o644)
 
-	// menu 7 = plugins; sub-menu: 1 list, 4 switch on/off (toggle one off,
-	// two on), 5 back; then 8 quit
-	code, out := runWizard(t, answers("7", "1", "4", "1", "2", "0", "5", "8"))
+	// menu 8 = plugins; sub-menu: 1 list, 4 switch on/off (toggle one off,
+	// two on), 5 back; then 9 quit
+	code, out := runWizard(t, answers("8", "1", "4", "1", "2", "0", "5", "9"))
 	if code != 0 {
 		t.Fatalf("exit %d\n%s", code, out)
 	}

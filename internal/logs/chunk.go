@@ -44,7 +44,7 @@ func ReadChunk(ctx context.Context, src config.Source, cursor string, maxLines i
 	case config.SourceDocker:
 		return ReadDocker(ctx, src, cursor, maxLines)
 	}
-	return ReadLocal(src.Path, cursor, maxLines)
+	return readLocal(src, cursor, maxLines)
 }
 
 func encodeCursor(v any) string {

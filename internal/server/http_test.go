@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -293,5 +294,100 @@ func TestCORSAllowedOriginsConfig(t *testing.T) {
 	}
 	if r := postWithOrigin(t, base, "https://other.example", ""); r.Header.Get("Access-Control-Allow-Origin") != "" {
 		t.Fatalf("other origins stay blocked: %v", r.Header)
+	}
+}
+
+// The config may say 127.0.0.1 by now, but this process still listens on the
+// network: without its token it must refuse, not open up.
+func TestHTTPOnNetworkRefusesWhenTokenIsRemoved(t *testing.T) {
+	const tok = "s3cret-token-0123456789"
+	var token atomic.Value
+	token.Store(tok)
+	onNetwork := func(c *config.Config) { c.Transport.Host = "0.0.0.0" }
+	base, _ := startHTTPWith(t, func() string { return token.Load().(string) }, onNetwork)
+	if r := post(t, base, "Bearer "+tok); r.StatusCode != 200 {
+		t.Fatalf("with the token: %d", r.StatusCode)
+	}
+	token.Store("")
+	for _, auth := range []string{"", "Bearer " + tok, "Bearer "} {
+		r := post(t, base, auth)
+		body, _ := io.ReadAll(r.Body)
+		if r.StatusCode != http.StatusForbidden || !strings.Contains(string(body), "without an auth token") {
+			t.Errorf("%q: %d %s", auth, r.StatusCode, body)
+		}
+	}
+	if r := preflight(t, base, "http://localhost:6274"); r.StatusCode != 403 || r.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("preflight: %d %v", r.StatusCode, r.Header)
+	}
+	token.Store("another-token-0123456789")
+	if r := post(t, base, "Bearer another-token-0123456789"); r.StatusCode != 200 {
+		t.Errorf("a new token works again: %d", r.StatusCode)
+	}
+
+	// Allowed at the start: stays open.
+	base, _ = startHTTPWith(t, func() string { return "" }, func(c *config.Config) { onNetwork(c); c.Transport.AllowNoAuth = true })
+	if r := post(t, base, ""); r.StatusCode != 200 {
+		t.Errorf("allowNoAuth: %d", r.StatusCode)
+	}
+
+	// Allowed, but started with a token: losing it does not open the server.
+	token.Store(tok)
+	base, _ = startHTTPWith(t, func() string { return token.Load().(string) }, func(c *config.Config) { onNetwork(c); c.Transport.AllowNoAuth = true })
+	token.Store("")
+	if r := post(t, base, ""); r.StatusCode != http.StatusForbidden {
+		t.Errorf("allowNoAuth, token removed: %d", r.StatusCode)
+	}
+}
+
+func TestHTTPStopsWithOpenEventStream(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Logging.Enabled = false
+	cfg.Transport.Mode = config.TransportHTTP
+	cfg.Transport.Port = freePort(t)
+	rt := NewRuntime(cfg, serverlog.Noop())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() { errCh <- RunHTTP(ctx, New(rt), cfg, serverlog.Noop(), nil) }()
+	base := "http://" + cfg.Transport.Addr() + cfg.Transport.Path
+	waitFor(t, "http server to listen", func() bool {
+		c, err := net.Dial("tcp", cfg.Transport.Addr())
+		if err == nil {
+			c.Close()
+		}
+		return err == nil
+	})
+	req, _ := http.NewRequest(http.MethodGet, base, nil)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Mcp-Session-Id", post(t, base, "").Header.Get("Mcp-Session-Id"))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("event stream: %v %v", resp, err)
+	}
+	defer resp.Body.Close()
+
+	start := time.Now()
+	cancel()
+	if err := <-errCh; err != nil || time.Since(start) > 3*time.Second {
+		t.Errorf("%v after %v", err, time.Since(start))
+	}
+}
+
+func TestHTTPOnBracketedIPv6(t *testing.T) {
+	l, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skip("no IPv6 here:", err)
+	}
+	l.Close()
+	cfg := config.Defaults()
+	cfg.Logging.Enabled = false
+	cfg.Transport.Mode, cfg.Transport.Host = config.TransportHTTP, "[::1]"
+	cfg.Transport.Port = l.Addr().(*net.TCPAddr).Port
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() { errCh <- RunHTTP(ctx, New(NewRuntime(cfg, serverlog.Noop())), cfg, serverlog.Noop(), nil) }()
+	time.AfterFunc(200*time.Millisecond, cancel)
+	if err := <-errCh; err != nil {
+		t.Error(err)
 	}
 }

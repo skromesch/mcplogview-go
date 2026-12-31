@@ -4,7 +4,7 @@ The repository ships a `Dockerfile` and a `compose.yaml` that run mcplogview as 
 (see [HTTP mode](http-mode.md) for what that means). A bearer token is mandatory, and the container is locked down
 (non-root, read-only filesystem, no capabilities).
 
-```
+```text
    agents ──HTTP + token──▶ ┌─────────────────────────────┐
   (Claude Code, Inspector)  │ mcplogview  (container)     │
                             │  /logs   ◀── bind mount (ro)│── local files

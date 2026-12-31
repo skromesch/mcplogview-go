@@ -1,0 +1,5 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "where"}}{{template "project-where" .Data.Head}}{{end}}
+{{define "content"}}<h1>[[Project audit log||Projekt naplója]]</h1>
+{{template "audit" .Data.Audit}}{{end}}

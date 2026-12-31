@@ -10,10 +10,10 @@ import (
 // muxMkdir is os.Mkdir; replaced in tests to simulate a racing creator.
 var muxMkdir = os.Mkdir
 
-// prepareMuxDir makes sure dir is a real directory, mode 0700 and owned by
+// PrepareMuxDir makes sure dir is a real directory, mode 0700 and owned by
 // the current user, creating it when missing. It returns "" (no multiplexing)
 // if the directory is a symlink or has other ownership or permissions.
-func prepareMuxDir(dir string) string {
+func PrepareMuxDir(dir string) string {
 	if _, err := os.Lstat(dir); os.IsNotExist(err) {
 		err := muxMkdir(dir, 0o700)
 		if err != nil && !os.IsExist(err) {

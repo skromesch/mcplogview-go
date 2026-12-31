@@ -12,6 +12,8 @@ mcplogview register --run    # or runs `claude mcp add` for you
 - **stdio** (default): the agent host starts `mcplogview` itself, in its working directory, which is how a
   per-project `./mcplogview.json` is picked up. For Claude Code run `claude mcp add mcplogview -- mcplogview` inside
   the project.
+- **[mcplogview-hub](hub-guide.md#connect-claude-code)**: the hub shows the finished command once, on the
+  page *Tokens*, when you [create a token](hub-guide.md#make-a-token).
 - **HTTP**: the host connects to a running central instance. See [HTTP mode](http-mode.md).
 
 ## The four tools
@@ -78,7 +80,7 @@ Waits a short time for **new** lines, so an agent can reproduce a problem and wa
 | `cursor` | string or null | none | Where to continue; take it from an earlier `read_log_chunk` |
 | `maxLines` | integer 1-500 | 100 | |
 | `timeoutMs` | integer 1-30000 | 5000 | How long to wait for new lines |
-| `pollIntervalMs` | integer 10-1000 | 200 | How often to check |
+| `pollIntervalMs` | integer 10-1000 | 200 | How often to check. [mcplogview-hub](hub.md) asks other hosts and plugins at most once per second |
 
 It returns as soon as there are lines. If nothing new arrives within `timeoutMs` it returns
 `{"lines": [], "cursor": "...", "eof": true}` with a cursor to continue from.
@@ -87,7 +89,7 @@ It returns as soon as there are lines. If nothing new arrives within `timeoutMs`
 
 Problems come back as a tool result with `isError: true` and a message, not as a protocol failure:
 
-```
+```text
 Tool error (read_log_chunk): unknown source: nope
 Tool error (read_log_chunk): maxLines must be between 1 and 500 (got 9999)
 ```
@@ -102,8 +104,8 @@ Inside, it records the position, and what that is depends on the source:
 | Source | Cursor holds | Reading is... |
 |--------|--------------|---------------|
 | `local` | file identity + byte offset | restarted from the beginning if the file is replaced or truncated |
-| `ssh` | host/file + byte offset | at most 4 MiB per call, ending on a whole line |
-| `docker` | last timestamp + hashes of the last lines + container id | reset to the container's first line if the container is recreated |
+| `ssh` | host/file + file identity + byte offset | at most 4 MiB per call; restarted from the beginning if the file is replaced or truncated |
+| `docker` | container id + timestamp and byte offset + hashes of the last lines | reset to the container's first line if the container is recreated |
 
 A cursor from one source is ignored by another (reading simply starts from the beginning).
 

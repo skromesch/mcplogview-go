@@ -1,0 +1,30 @@
+{{define "content"}}<div class="head"><div><h1>{{.Data.Group.Name}}</h1>
+<p class="muted">[[Group, its ID is||Csoport, az azonosítója]] {{.Data.Group.ID}}</p></div></div>
+<section aria-labelledby="projects-title">
+<h2 id="projects-title">[[Projects||Projektek]]</h2>
+{{if .Data.Projects}}<table class="table stack">
+<thead><tr><th>[[Project||Projekt]]</th><th>[[Status||Állapot]]</th><th>[[Contents||Tartalom]]</th><th><span class="hide">[[Action||Művelet]]</span></th></tr></thead>
+<tbody>
+{{range .Data.Projects}}<tr>
+<td data-label="[[Project||Projekt]]"><a href="/projects/{{.ID}}"><b>{{.Name}}</b></a> <span class="muted">{{.ID}}</span></td>
+<td data-label="[[Status||Állapot]]">{{template "status" .Status}}</td>
+<td data-label="[[Contents||Tartalom]]">{{.Status.Contents}}</td>
+<td class="act"><a class="button small" href="/projects/{{.ID}}/settings" aria-label="[[Settings:||Beállítások:]] {{.Name}}">[[Settings||Beállítások]]</a></td>
+</tr>
+{{end}}</tbody>
+</table>{{else}}<p class="muted">[[There are no projects in this group yet.||Még nincs projekt ebben a csoportban.]]</p>{{end}}
+</section>
+<section aria-labelledby="project-new">
+<h2 id="project-new">[[New project||Új projekt]]</h2>
+<form method="post" action="/groups/{{.Data.Group.ID}}/projects" class="fields">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="field"><label for="project-id">[[ID||Azonosító]]</label>
+<input id="project-id" name="id" value="{{.Data.Form.Get "id"}}" required maxlength="63" pattern="[a-z0-9][a-z0-9\-]*" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="project-id-hint">
+<p class="hint" id="project-id-hint">[[Lower-case letters without accents, digits and hyphens. Part of the MCP address; it cannot be changed later.||Ékezet nélküli kisbetű, számjegy és kötőjel. Az MCP-cím része, később nem változtatható.]]</p></div>
+<div class="field"><label for="project-name">[[Display name||Megjelenő név]]</label>
+<input id="project-name" name="name" value="{{.Data.Form.Get "name"}}" required maxlength="200" autocomplete="off"></div>
+<div class="actions"><button type="submit" class="primary">[[Create project||Projekt létrehozása]]</button></div>
+</form>
+</section>
+{{template "members" .}}
+<p class="muted">[[Members added here get their role in every project of the group.||Az itt felvett tagok a csoport minden projektjében megkapják a szerepüket.]]</p>{{end}}

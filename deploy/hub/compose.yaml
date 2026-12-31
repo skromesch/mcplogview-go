@@ -1,0 +1,85 @@
+# mcplogview-hub: the logs of several projects behind one sign-in. See docs/hub.md.
+#
+#   cd deploy/hub
+#   cp .env.example .env && chmod 600 .env     # then fill it in
+#   docker compose up -d --build
+#   docker compose --profile docker up -d --build    # also allow reading Docker container logs
+#
+name: mcplogview-hub
+
+services:
+  hub:
+    build:
+      context: ../..
+      target: hub
+      args:
+        VERSION: ${HUB_VERSION:-dev}
+        # Linux: the uid that may read the folder HUB_LOGS.
+        UID: ${HUB_UID:-10001}
+    image: ${HUB_IMAGE:-mcplogview-hub:dev}
+    restart: unless-stopped
+    # All HUB_* settings, also those of the sign-in providers, come from this file.
+    env_file: ${HUB_ENV_FILE:-.env}
+    environment:
+      # Checked here, too, so that a missing value stops `docker compose up` with a message.
+      HUB_PUBLIC_URL: "${HUB_PUBLIC_URL:?Set HUB_PUBLIC_URL in .env to the address people open, e.g. https://hub.example}"
+      HUB_ADMIN_PASSWORD: "${HUB_ADMIN_USER:+${HUB_ADMIN_PASSWORD:?Set HUB_ADMIN_PASSWORD in .env (min 12 characters, e.g. from openssl rand -base64 24)}}"
+      # Fixed by this file: the volume, the port and the health check rely on them.
+      HUB_DATA: /data
+      HUB_LISTEN: 0.0.0.0:8080
+      HUB_PLUGIN_DIR: /plugins
+      # Time zone of the pages and logs.
+      TZ: ${TZ:-UTC}
+      # Used by `docker` sources; only works with `--profile docker` (see docker-proxy below).
+      DOCKER_HOST: tcp://docker-proxy:2375
+    ports:
+      # Loopback only: put a reverse proxy with TLS in front.
+      - "${HUB_BIND:-127.0.0.1}:${HUB_PORT:-8080}:8080"
+    volumes:
+      - hub-data:/data                # database, ssh keys and configs, all unencrypted
+      - ${HUB_LOGS:-./logs}:/logs:ro  # log files of this server; a system administrator allows folders per project
+      - ${HUB_PLUGINS:-./plugins}:/plugins:ro  # plugins to install: <name>.zip or <name>/
+    healthcheck:
+      test: ["CMD", "mcplogview-hub", "health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      docker-proxy:
+        condition: service_started
+        required: false
+    # Collects the ssh processes that outlive their call.
+    init: true
+    # The hub ends by itself within 10 s.
+    stop_grace_period: 15s
+    # One hub serves many people and plugins; without a limit it could take the whole server.
+    mem_limit: ${HUB_MEMORY:-1g}
+    pids_limit: 1024
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  # Read-only window onto the Docker API for `docker` sources. Only the container
+  # endpoints are enabled (GET); POST (start/stop/exec/...) stays denied, so the
+  # hub can read logs but cannot control containers.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    profiles: ["docker"]
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+volumes:
+  hub-data:

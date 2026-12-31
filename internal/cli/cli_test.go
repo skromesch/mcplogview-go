@@ -328,7 +328,7 @@ func TestTransportCommand(t *testing.T) {
 	if cfg, _ = config.Load(p); cfg.Transport.AuthToken == "" || cfg.Transport.AuthToken == tok {
 		t.Fatalf("--new-token should replace the token: %q", cfg.Transport.AuthToken)
 	}
-	for _, bad := range [][]string{{"--mode", "carrier-pigeon"}, {"--port", "99999"}, {"--new-token", "--no-token"}} {
+	for _, bad := range [][]string{{"--mode", "carrier-pigeon"}, {"--port", "99999"}, {"--path", "mcp"}, {"--new-token", "--no-token"}} {
 		if code, _, _ := run(t, append([]string{"transport"}, bad...)...); code != 2 {
 			t.Fatalf("%v should be a usage error", bad)
 		}
@@ -351,5 +351,32 @@ func TestEnvTokenOverridesConfigInRegister(t *testing.T) {
 	_, out, _ := run(t, "register")
 	if !strings.Contains(out, "Bearer token-from-the-environment-123") {
 		t.Fatalf("env token should win:\n%s", out)
+	}
+}
+
+// allowNoAuth must not wait in the file for the day the address changes.
+func TestAllowNoAuthIsOnlySavedWhereItIsNeeded(t *testing.T) {
+	work := sandbox(t)
+	p := filepath.Join(work, config.LocalConfigName)
+	saved := func() bool {
+		b, _ := os.ReadFile(p)
+		return strings.Contains(string(b), "allowNoAuth")
+	}
+	do := func(want bool, args ...string) {
+		t.Helper()
+		if code, _, e := run(t, append([]string{"transport"}, args...)...); code != 0 {
+			t.Fatalf("%v: %d %s", args, code, e)
+		}
+		if saved() != want {
+			t.Errorf("%v: allowNoAuth in the file: %v", args, saved())
+		}
+	}
+	do(false, "--mode", "http", "--no-token", "--allow-no-auth")
+	do(true, "--host", "0.0.0.0", "--no-token", "--allow-no-auth")
+	do(false, "--new-token")
+	do(true, "--no-token", "--allow-no-auth")
+	do(false, "--host", "127.0.0.1", "--no-token")
+	if code, _, e := run(t, "transport", "--host", "0.0.0.0", "--no-token"); code != 2 || !strings.Contains(e, "refusing") {
+		t.Errorf("%d %s", code, e)
 	}
 }

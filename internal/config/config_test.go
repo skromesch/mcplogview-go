@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -177,7 +178,7 @@ func TestDisabledSources(t *testing.T) {
 
 func TestTransportAuthHelpers(t *testing.T) {
 	for host, want := range map[string]bool{"127.0.0.1": true, "localhost": true, "::1": true, "[::1]": true, "127.1.2.3": true,
-		"0.0.0.0": false, "::": false, "192.168.1.5": false, "myhost.lan": false, "": false} {
+		"0.0.0.0": false, "::": false, "10.0.0.5": false, "myhost.lan": false, "": false} {
 		if got := (Transport{Host: host}).IsLoopback(); got != want {
 			t.Errorf("IsLoopback(%q)=%v want %v", host, got, want)
 		}
@@ -210,5 +211,77 @@ func TestSourceMultiplexNotConfigurable(t *testing.T) {
 		if s.ID == "a" && s.Multiplex {
 			t.Fatalf("multiplex must not be settable from config: %+v", s)
 		}
+	}
+}
+
+func TestValidSSHTarget(t *testing.T) {
+	for _, c := range [][2]string{{"10.0.0.5", "root"}, {"db-1.example.com", ""}, {"fe80::1", "u"}, {"h", "svc.user_1"}} {
+		if err := ValidSSHTarget(c[0], c[1]); err != nil {
+			t.Errorf("(%q,%q) refused: %v", c[0], c[1], err)
+		}
+	}
+	for _, h := range []string{"-oProxyCommand=x", "a b", "a;b", "u@h", "", "fe80::1%eth0"} {
+		if ValidSSHTarget(h, "u") == nil {
+			t.Errorf("host %q accepted", h)
+		}
+	}
+	for _, u := range []string{"-oProxyCommand=x", "a b", "a@b"} {
+		if ValidSSHTarget("h", u) == nil {
+			t.Errorf("user %q accepted", u)
+		}
+	}
+}
+
+func TestSourceValidateRejectsOptionLikeHost(t *testing.T) {
+	for _, typ := range []string{SourceSSH, SourceDocker} {
+		for _, f := range []string{"host", "user"} {
+			s := Source{Type: typ, ID: "a", Label: "A", Path: "/x", Host: "h", User: "u", IdentityFile: "/k", Port: 22, Container: "c"}
+			if f == "host" {
+				s.Host = "-oX=y"
+			} else {
+				s.User = "-oX=y"
+			}
+			if s.Validate() == nil {
+				t.Errorf("%s source with option-like %s accepted", typ, f)
+			}
+		}
+	}
+	ok := Source{Type: SourceSSH, ID: "a", Label: "A", Path: "/x", Host: "h", User: `DOMAIN\user`, IdentityFile: "/k", Port: 22}
+	if err := ok.Validate(); err != nil {
+		t.Errorf("unusual user must still load: %v", err)
+	}
+}
+
+func TestPluginValidateRejectsOptionLikeTarget(t *testing.T) {
+	p := PluginRef{Name: "p", Allow: []string{CapSSH}, SSH: &PluginSSH{AllowedCIDRs: []string{"10.0.0.0/8"}, User: "-oX=y", IdentityFile: "/k"}}
+	if p.Validate() == nil {
+		t.Fatal("option-like ssh.user accepted")
+	}
+	p.SSH.User = "u"
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestURLPath(t *testing.T) {
+	for p, ok := range map[string]bool{
+		"/mcp": true, "/": true, "/a/b/": true, "/a-b_c.d~e%20f": true,
+		"": false, "mcp": false, "/a b": false, "/{x}": false, "/a?b": false, "/a#b": false, "//a": false, "/a/../b": false, "/a\t": false, "GET /a": false,
+	} {
+		if err := CheckURLPath(p); (err == nil) != ok {
+			t.Errorf("%q: %v", p, err)
+		}
+		if ok {
+			http.NewServeMux().Handle(p, http.NotFoundHandler()) // panics on a bad one
+		}
+	}
+	c := Defaults()
+	c.Transport.Path = "mcp"
+	if err := c.Finalize(t.TempDir()); err != nil {
+		t.Errorf("stdio does not use the path: %v", err)
+	}
+	c.Transport.Mode = TransportHTTP
+	if err := c.Finalize(t.TempDir()); err == nil {
+		t.Error("http with a bad path is accepted")
 	}
 }

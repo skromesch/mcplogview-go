@@ -1,0 +1,17 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "where"}}{{template "project-where" .Data.Head}}{{end}}
+{{define "kind"}}{{template "split" .Data.List}}{{end}}
+{{define "list"}}{{template "list-column" .Data.List}}{{end}}
+{{define "content"}}{{if .Data.Broken}}<p class="notice bad">{{.Data.Broken}}</p>{{end}}
+{{template "unsure" .Data}}
+{{if .Data.Plugin}}{{template "plugin-source" .Data.Plugin}}
+{{else}}{{with .Data.Row}}<div class="head"><div><h1>{{.ID}}</h1>
+<p class="muted">{{.Source.Label}}</p></div></div>
+<dl class="facts">
+<div><dt>[[ID||Azonosító]]</dt><dd><code>{{.ID}}</code></dd></div>
+<div><dt>[[Description||Leírás]]</dt><dd class="text">{{or .Source.Description "–"}}</dd></div>
+</dl>
+<p class="muted">[[MCP clients ask for the log by this ID. How to connect is on||Az MCP-kliensek ezzel az azonosítóval kérik a logot. A bekötést a]] <a href="/projects/{{$.Data.Head.Project.ID}}#connect">[[the page of the project||projekt oldalán]]</a>[[.|| találod.]]</p>
+{{else}}{{if .Data.List.Total}}<div class="blank">{{if not .Data.Own}}<p>[[The logs available here come from plugins.||Az itt elérhető logok pluginekből jönnek.]]</p>{{end}}
+<p>[[Choose a source from the list to see its name and description.||Válassz egy forrást a listából: itt nyílik meg a neve és a leírása.]]</p></div>{{end}}{{end}}{{end}}{{end}}

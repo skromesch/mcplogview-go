@@ -1,0 +1,29 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "where"}}{{template "project-where" .Data.Head}}{{end}}
+{{define "kind"}}{{template "split" .Data.List}}{{end}}
+{{define "list"}}{{template "list-column" .Data.List}}{{end}}
+{{define "hidden-characters"}}<p class="warn">[[The text also has characters that do not show here. MCP clients get them.||A szövegben olyan karakterek is vannak, amelyek itt nem látszanak. Az MCP-kliensek ezeket is megkapják.]]</p>{{end}}
+{{define "content"}}{{$csrf := .CSRF}}{{$d := .Data}}{{$base := .Data.List.Base}}{{$q := .Data.List.Q}}
+{{if .Data.Broken}}<p class="notice bad">{{.Data.Broken}}</p>{{end}}
+{{if .Data.Elsewhere}}<p class="notice warn">{{.Data.Elsewhere}}</p>{{end}}
+{{template "unsure" .Data}}
+{{with .Data.Plugin}}<div class="head">
+<div><h1>{{.ID}}</h1><p class="muted">{{if .Label}}{{.Label}}, {{end}}{{if .Skill}}[[has a skill||van skillje]]{{else}}[[has no skill||nincs skillje]]{{end}}</p></div>
+</div>
+{{if .Skill}}<p>[[It comes from the plugin||A]] <a href="{{.PluginURL}}">{{.Plugin}}</a>[[ and changes with a new version of it, so it cannot be edited here. MCP clients get this text.|| plugin adja, és annak új változatával módosul, ezért itt nem szerkeszthető. Az MCP-kliensek ezt a szöveget kapják.]]</p>
+<pre class="code" tabindex="0" role="region" aria-label="[[Text of the skill||A skill szövege]]">{{.Text}}</pre>
+{{if .Cut}}<p class="muted">[[Only its beginning shows here; MCP clients get all of it.||Itt csak az eleje látható, az MCP-kliensek az egészet megkapják.]]</p>{{end}}
+{{if .Hidden}}{{template "hidden-characters"}}{{end}}
+{{else}}<p>[[The plugin gives no skill for this source, so MCP clients get general advice on reading the log. Only the author of the plugin can add one:||A plugin ehhez a forráshoz nem ad skillt, ezért az MCP-kliensek általános tanácsot kapnak a log olvasásához. Csak a plugin szerzője adhat hozzá:]] <a href="{{.PluginURL}}">{{.Plugin}}</a>.</p>{{end}}
+{{else}}{{with .Data.Row}}<div class="head">
+<div><h1>{{.ID}}</h1><p class="muted">{{if .Source.Label}}{{.Source.Label}}, {{end}}{{if $d.Digest}}[[has a skill||van skillje]]{{else}}[[has no skill||nincs skillje]]{{end}}</p></div>
+<div class="actions">
+{{if $d.Digest}}<form method="post" action="{{$base}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="digest" value="{{$d.Digest}}"><input type="hidden" name="id" value="{{.Source.ID}}">{{template "stay" $d.List}}<button type="submit" class="danger">[[Delete skill||Skill törlése]]</button></form>{{end}}
+<a class="button primary" href="{{$base}}/edit?id={{.Source.ID}}{{if $q}}&amp;q={{$q}}{{end}}" aria-label="{{if $d.Digest}}[[Edit||Szerkesztés]]{{else}}[[Write skill||Skill írása]]{{end}}: {{.ID}}">{{if $d.Digest}}[[Edit||Szerkesztés]]{{else}}[[Write skill||Skill írása]]{{end}}</a>
+</div></div>
+{{if $d.Digest}}<pre class="code" tabindex="0" role="region" aria-label="[[Text of the skill||A skill szövege]]">{{$d.Text}}</pre>
+{{if $d.Hidden}}{{template "hidden-characters"}}{{end}}
+{{else if not $d.Broken}}<p>[[There is no skill for this source yet, so MCP clients get general advice on reading the log.||Ehhez a forráshoz még nincs skill, ezért az MCP-kliensek általános tanácsot kapnak a log olvasásához.]]</p>{{end}}
+{{else}}<div class="blank">{{if .Data.List.Total}}<p>[[Choose a source from the list to see its skill.||Válassz egy forrást a listából: itt nyílik meg a skillje.]]</p>{{end}}
+<p class="muted">[[A skill describes how best to read the log of the source. MCP clients get it with the tool||Egy skill leírja, hogyan érdemes a forrás logját olvasni. Az MCP-kliensek a]] <code>get_log_skill</code>[[.|| toollal kapják meg.]]</p></div>{{end}}{{end}}{{end}}

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -73,6 +74,49 @@ func absPath(p string) string {
 		return abs
 	}
 	return p
+}
+
+// userPath makes a path typed on the command line absolute: in the config file it
+// would count from the folder of that file. "~" stays, as config.Load knows it.
+func userPath(p string) string {
+	if p == "" || p == "~" || strings.HasPrefix(p, "~/") {
+		return p
+	}
+	return absPath(p)
+}
+
+// parseMixed parses flags that come before, between or after the names and
+// returns the names.
+func parseMixed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var names []string
+	for len(args) > 0 {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		names = append(names, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	return names, nil
+}
+
+// editFile changes the config file at target and saves it. When somebody else
+// writes the file at the same time, it starts again with the new content.
+func editFile(target string, change func(*configure.File) error) error {
+	for try := 1; ; try++ {
+		file, err := configure.Open(target)
+		if err != nil {
+			return err
+		}
+		if err := change(file); err != nil {
+			return err
+		}
+		if err = file.Save(); !errors.Is(err, configure.ErrChanged) || try == 5 {
+			return err
+		}
+	}
 }
 
 func runInit(args []string, stderr io.Writer) int {
@@ -208,9 +252,10 @@ func runAdd(args []string, stdout, stderr io.Writer) int {
 	if src.Label == "" {
 		src.Label = src.ID
 	}
-	if kind == config.SourceLocal && src.Path != "" {
-		src.Path = absPath(src.Path)
+	if kind == config.SourceLocal {
+		src.Path = userPath(src.Path)
 	}
+	src.IdentityFile = userPath(src.IdentityFile)
 	src = configure.Normalize(src)
 	if err := src.Validate(); err != nil {
 		fmt.Fprintln(stderr, "mcplogview:", err)
@@ -233,17 +278,13 @@ func runAdd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if !f.noCheck {
-		if err := logs.Probe(expand(src)); err != nil {
+		if err := logs.Probe(expand(src, filepath.Dir(absPath(target)))); err != nil {
 			fmt.Fprintf(stderr, "mcplogview: check failed: %v\n(use --no-check to save anyway)\n", err)
 			return 1
 		}
 		fmt.Fprintln(stderr, "check: ok")
 	}
-	if err := file.Add(src); err != nil {
-		fmt.Fprintln(stderr, "mcplogview:", err)
-		return 1
-	}
-	if err := file.Save(); err != nil {
+	if err := editFile(target, func(f *configure.File) error { return f.Add(src) }); err != nil {
 		fmt.Fprintln(stderr, "mcplogview:", err)
 		return 1
 	}
@@ -251,38 +292,25 @@ func runAdd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// expand resolves "~" in a source the way config.Load does, for probing.
-func expand(s config.Source) config.Source {
+// expand resolves "~" and relative paths in a source the way config.Load does
+// for a file in baseDir, for probing.
+func expand(s config.Source, baseDir string) config.Source {
 	cfg := config.Config{Sources: []config.Source{s}}
 	cfg.Logging.Enabled = false
 	c := config.Defaults()
 	c.Logging.Enabled = false
 	c.Sources = cfg.Sources
-	if err := c.Finalize(mustGetwd()); err == nil && len(c.Sources) == 1 {
+	if err := c.Finalize(baseDir); err == nil && len(c.Sources) == 1 {
 		return c.Sources[0]
 	}
 	return s
 }
 
-func mustGetwd() string {
-	wd, _ := os.Getwd()
-	return wd
-}
-
 func runRemove(args []string, stdout, stderr io.Writer) int {
 	fs, configPath := newFlags("remove", stderr)
-	// allow the id before or after flags
-	var ids []string
-	rest := args
-	for len(rest) > 0 {
-		if err := fs.Parse(rest); err != nil {
-			return 2
-		}
-		if fs.NArg() == 0 {
-			break
-		}
-		ids = append(ids, fs.Arg(0))
-		rest = fs.Args()[1:]
+	ids, err := parseMixed(fs, args)
+	if err != nil {
+		return 2
 	}
 	if len(ids) != 1 {
 		fmt.Fprintln(stderr, "usage: mcplogview remove ID [--config FILE]")
@@ -293,16 +321,13 @@ func runRemove(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "mcplogview:", err)
 		return 1
 	}
-	file, err := configure.Open(target)
+	err = editFile(target, func(f *configure.File) error {
+		if err := f.Remove(ids[0]); err != nil {
+			return fmt.Errorf("%w in %s", err, target)
+		}
+		return nil
+	})
 	if err != nil {
-		fmt.Fprintln(stderr, "mcplogview:", err)
-		return 1
-	}
-	if err := file.Remove(ids[0]); err != nil {
-		fmt.Fprintf(stderr, "mcplogview: %v in %s\n", err, target)
-		return 1
-	}
-	if err := file.Save(); err != nil {
 		fmt.Fprintln(stderr, "mcplogview:", err)
 		return 1
 	}
@@ -332,17 +357,9 @@ func checkSources(sources []config.Source) []checkResult {
 
 func runCheck(args []string, stdout, stderr io.Writer) int {
 	fs, configPath := newFlags("check", stderr)
-	var ids []string
-	rest := args
-	for len(rest) > 0 {
-		if err := fs.Parse(rest); err != nil {
-			return 2
-		}
-		if fs.NArg() == 0 {
-			break
-		}
-		ids = append(ids, fs.Arg(0))
-		rest = fs.Args()[1:]
+	ids, err := parseMixed(fs, args)
+	if err != nil {
+		return 2
 	}
 	cwd, _ := os.Getwd()
 	cfg, _, _, err := config.LoadEffective(*configPath, os.Getenv, cwd)
@@ -418,17 +435,9 @@ func runToggle(args []string, disable bool, stdout, stderr io.Writer) int {
 	}
 	fs, configPath := newFlags(verb, stderr)
 	all := fs.Bool("all", false, verb+" every source (plugins are only switched by name)")
-	var ids []string
-	rest := args
-	for len(rest) > 0 {
-		if err := fs.Parse(rest); err != nil {
-			return 2
-		}
-		if fs.NArg() == 0 {
-			break
-		}
-		ids = append(ids, fs.Arg(0))
-		rest = fs.Args()[1:]
+	ids, err := parseMixed(fs, args)
+	if err != nil {
+		return 2
 	}
 	if len(ids) == 0 && !*all {
 		fmt.Fprintf(stderr, "usage: mcplogview %s NAME... | --all  [--config FILE]\n", verb)
@@ -440,23 +449,22 @@ func runToggle(args []string, disable bool, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "mcplogview:", err)
 		return 1
 	}
-	file, err := configure.Open(target)
+	named := ids
+	err = editFile(target, func(f *configure.File) error {
+		ids = named[:len(named):len(named)]
+		if *all {
+			for _, s := range f.Sources {
+				ids = append(ids, s.ID)
+			}
+		}
+		for _, id := range ids {
+			if err := toggleOne(f, id, disable); err != nil {
+				return fmt.Errorf("%w in %s", err, target)
+			}
+		}
+		return nil
+	})
 	if err != nil {
-		fmt.Fprintln(stderr, "mcplogview:", err)
-		return 1
-	}
-	if *all {
-		for _, s := range file.Sources {
-			ids = append(ids, s.ID)
-		}
-	}
-	for _, id := range ids {
-		if err := toggleOne(file, id, disable); err != nil {
-			fmt.Fprintf(stderr, "mcplogview: %v in %s\n", err, target)
-			return 1
-		}
-	}
-	if err := file.Save(); err != nil {
 		fmt.Fprintln(stderr, "mcplogview:", err)
 		return 1
 	}

@@ -3,6 +3,7 @@ package plugin
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -29,10 +30,12 @@ func (p *instance) installAPI() {
 	module("log", map[string]lua.LGFunction{
 		"info": func(L *lua.LState) int {
 			p.log.Info("plugin " + p.name + ": " + L.CheckString(1))
+			p.logged(false, L.CheckString(1))
 			return 0
 		},
 		"error": func(L *lua.LState) int {
 			p.log.Error("plugin "+p.name, errors.New(L.CheckString(1)))
+			p.logged(true, L.CheckString(1))
 			return 0
 		},
 	})
@@ -45,6 +48,9 @@ func (p *instance) installAPI() {
 	}
 	if p.fs != nil {
 		p.fs.install(L, mcp)
+	}
+	if p.pool.http != nil {
+		p.pool.http.install(L, mcp)
 	}
 	L.SetGlobal("mcp", mcp)
 }
@@ -62,7 +68,7 @@ func (p *instance) luaRegisterSource(L *lua.LState) int {
 		return 0
 	}
 	if owner, ok := p.taken[id]; ok {
-		L.RaiseError("mcp.source.register: id %q is already used by %s", id, owner)
+		p.raiseTaken(L, "source", id, owner, fmt.Sprintf("mcp.source.register: id %q is already used by %s", id, owner))
 		return 0
 	}
 	for _, s := range p.sources {
@@ -87,7 +93,7 @@ func (p *instance) luaRegisterSource(L *lua.LState) int {
 			Description: stringField(L, t, "description"),
 			Hint:        stringField(L, t, "hint"),
 		},
-		p: p, children: children, read: read,
+		p: p.pool, children: children, read: read,
 	})
 	return 0
 }

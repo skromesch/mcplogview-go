@@ -43,8 +43,12 @@ How it works:
   without a passphrase, or load it into `ssh-agent`.
 - `host` can be an alias from `~/.ssh/config`. `user`, `identityFile` and `port` are passed to `ssh` explicitly
   (`-i`, `-p`, `user@host`), so you do not depend on that config for them.
-- On the remote side it needs a POSIX `sh` plus `wc`, `tail` and `head`.
-- Each read transfers **at most 4 MiB** and always ends on a complete line; the agent continues from the cursor.
+- On the remote side it needs a POSIX `sh` plus `wc`, `tail`, `head`, `ls` and `sed`. What the user's login profile
+  prints is ignored.
+- Each read transfers **at most 4 MiB** and ends on a complete line; the agent continues from the cursor. Only a
+  single line longer than that comes in pieces.
+- If the file is replaced (log rotation, recognised by its inode) or truncated, reading restarts from the beginning
+  of the new file. Where the host does not tell the inode, only a file that got shorter is noticed.
 - A remote file that does not exist is reported as "remote log file not found".
 
 **Security note.** `strictHostKeyChecking` defaults to `false`, which means ssh's `accept-new`: a host
@@ -69,7 +73,7 @@ mcplogview runs `docker logs --timestamps` for the container. Details:
 - Use the container **name** (or id). If the container is removed and recreated under the same name, the agent's
   position is reset and reading starts from the new container's first line.
 - Needs the `docker` CLI and access to the Docker daemon (your user must be allowed to run `docker`).
-- Each read is capped at 4 MiB (stdout and stderr together), always ending on a complete line.
+- Each read is capped at 4 MiB (stdout and stderr together), ending on a complete line.
 - The container name is validated (`letters, digits, _ . -`) because it ends up in a shell command.
 - Local Docker reading uses `sh`, so it is not supported on Windows.
 
@@ -93,9 +97,10 @@ For `docker` sources `user`, `identityFile` and `port` are optional: left out, `
 `~/.ssh/config` for them.
 
 **Chatty containers.** The Docker daemon records stdout and stderr lines from two goroutines, so a line can appear
-in the log *after* a line with a newer timestamp. To never lose one, a read resumes about 250 ms before the last
-timestamp it saw and drops what it has already delivered (remembered by hashes of the last 64 lines). On a
-container logging hundreds of lines per second a resume can therefore repeat a few lines, but it will not skip any.
+in the log *after* a line with a newer timestamp. To never lose one, a read asks Docker for the log from at least 250 ms before the last
+timestamp it saw, and the cursor holds how much of that was delivered already. So a burst of lines within one instant
+is read completely and without repeats. If Docker has dropped old log files meanwhile, the position is found again by
+hashes of the last 64 lines.
 
 ## Plugin sources
 
@@ -113,7 +118,7 @@ mcplogview check prod-api   # one source, even if it is switched off
 ![mcplogview check](screenshots/21-cli-check.svg)
 
 `check` tests quickly that a source is reachable and readable without transferring log content. For SSH it
-tests the connection and that the file exists and is readable; for Docker it asks the daemon whether the
+tests the connection and that the file exists, is readable and is no folder; for Docker it asks the daemon whether the
 container exists.
 
 ## Listing sources

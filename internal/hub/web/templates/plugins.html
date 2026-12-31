@@ -1,0 +1,295 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "where"}}{{template "project-where" .Data.Head}}{{end}}
+{{define "kind"}}{{template "split" .Data.List}}{{end}}
+{{define "list"}}{{template "list-column" .Data.List}}{{end}}
+{{define "plugin-files"}}{{$csrf := .CSRF}}{{$d := .Data}}{{$base := .Data.List.Base}}{{with .Data.Row}}{{$row := .}}{{with .Files}}
+<section aria-labelledby="files-title">
+<h2 id="files-title">[[Files of the plugin||A plugin fájljai]]</h2>
+{{if not .Any}}<p class="notice warn"><span>[[This plugin has no files on the server yet, so||Ennek a pluginnek még nincsenek fájljai a szerveren, ezért]] {{if $row.Off}}[[it cannot be tried||még nem lehet kipróbálni]]{{else}}[[it cannot run||nem tud futni]]{{end}}. {{if $row.Git}}[[Sync it from the git repository above, or upload a zip.||Szinkronizáld fent a git repóból, vagy tölts fel egy zipet.]]{{else if and .Shelf .Shelf.Digest}}[[Install it from the server's folder, or upload a zip.||Telepítsd a szerver mappájából, vagy tölts fel egy zipet.]]{{else}}[[Upload a zip||Tölts fel egy zipet]]{{if $d.Shelf}}[[, or have it put into the server's plugin folder as||, vagy tetesd be a szerver pluginmappájába]] <code>{{$row.Key}}.zip</code>[[|| néven]]{{end}}.{{end}}</span></p>{{end}}
+{{if or .Any .Shelf .Previous}}<dl class="facts">
+{{if .Any}}<div><dt>[[Installed||Telepítve]]</dt><dd>{{with .Now}}{{if .ID}}<code title="{{.Full}}">{{.ID}}</code>, {{end}}{{.From}}{{end}}{{if .Changed}}<p class="warn">[[The files have changed on the server since the installation.||A fájlok a telepítés óta megváltoztak a szerveren.]]</p>{{else if .Unknown}}<p class="muted">[[It cannot be checked now whether the files have changed since the installation. Reload the page a little later.||Most nem ellenőrizhető, hogy a fájlok megváltoztak-e a telepítés óta. Töltsd újra az oldalt kicsit később.]]</p>{{end}}</dd></div>{{end}}
+{{with .Shelf}}<div><dt>[[In the server's folder||A szerver mappájában]]</dt><dd>{{if .Pending}}<span class="muted">[[The hub is still reading the files. Reload the page a little later.||A hub még olvassa a fájlokat. Töltsd újra az oldalt kicsit később.]]</span>{{else if .Error}}<p class="bad">{{.Error}}</p>{{else}}<code title="{{.Digest}}">{{printf "%.12s" .Digest}}</code>{{if $row.Files.Same}}, <span class="status ok">[[up to date||naprakész]]</span>{{else if and $row.Files.Unknown (eq .Digest $row.Files.Entry.SHA256)}}, <span class="status off">[[cannot be checked||nem ellenőrizhető]]</span>{{else if and $row.Files.Any (not $row.Files.ByHand)}}, <span class="status warn">[[differs||eltér]]</span>{{end}}{{end}}</dd></div>{{end}}
+{{if .Previous}}<div><dt>[[Previous version||Előző változat]]</dt><dd>{{with .Before}}{{if .ID}}<code title="{{.Full}}">{{.ID}}</code>, {{end}}{{.From}}{{end}}</dd></div>{{end}}
+</dl>{{end}}
+{{if .NoChange}}<p class="muted">[[No files can be installed while the block is invalid.||Amíg a blokk hibás, nem lehet fájlokat telepíteni.]]</p>
+{{else}}<p>{{if or (not $row.Git) $row.NoSync}}{{template "plugin-warning"}} {{end}}{{if $row.Off}}[[While the plugin is switched off, the hub does not run new files, it only checks them.||Amíg a plugin ki van kapcsolva, a hub az új fájlokat nem futtatja, csak ellenőrzi.]]{{else}}[[The hub first loads the new files on trial. If the plugin does not start with them, the present files stay.||A hub az új fájlokat előbb próbaképp betölti. Ha a plugin nem indul el velük, a mostani fájlok maradnak.]]{{end}}</p>
+{{if or .Previous (and .Shelf .Shelf.Digest (not .Same))}}<div class="actions">
+{{if and .Shelf .Shelf.Digest (not .Same)}}<form method="post" action="{{$base}}/install"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="digest" value="{{$d.Digest}}"><input type="hidden" name="name" value="{{$row.Key}}">{{template "stay" $d.List}}<button type="submit" aria-label="{{if .Any}}[[Update||Frissítés]]{{else}}[[Install||Telepítés]]{{end}} [[from the server's folder:||a szerver mappájából:]] {{$row.Name}}">{{if .Any}}[[Update||Frissítés]]{{else}}[[Install||Telepítés]]{{end}} [[from the server's folder||a szerver mappájából]]</button></form>{{end}}
+{{if .Previous}}<form method="post" action="{{$base}}/restore"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="digest" value="{{$d.Digest}}"><input type="hidden" name="name" value="{{$row.Key}}"><input type="hidden" name="previous" value="{{.Previous.ID}}">{{template "stay" $d.List}}<button type="submit" aria-label="[[Restore previous version:||Előző változat visszaállítása:]] {{$row.Name}}">[[Restore previous version||Előző változat visszaállítása]]</button></form>{{end}}
+</div>{{end}}
+<form method="post" action="{{$base}}/upload" enctype="multipart/form-data" class="fields">
+<input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="digest" value="{{$d.Digest}}"><input type="hidden" name="name" value="{{$row.Key}}">{{template "stay" $d.List}}
+<div class="field"><label for="file">[[Zip file of the plugin||A plugin zip fájlja]]</label>
+<div class="with-button"><input id="file" name="file" type="file" accept=".zip,application/zip" required aria-describedby="file-hint">
+<button type="submit"{{if and (not .Any) (or (not $row.Git) $row.NoSync)}} class="primary"{{end}} aria-label="[[Upload and install:||Feltöltés és telepítés:]] {{$row.Name}}">[[Upload and install||Feltöltés és telepítés]]</button></div>
+<p class="hint" id="file-hint">[[The file||Az]] <code>init.lua</code> [[must be at the top level of the zip or in the only folder there. The zip can have at most 32 MB.||a zip legfelső szintjén vagy az ott lévő egyetlen mappában legyen. A zip legfeljebb 32 MB lehet.]]{{if $row.Git}} [[The next sync replaces it with the contents of the git repository.||A következő szinkronizálás a git repó tartalmára cseréli.]]{{end}}</p></div>
+{{if .ByHand}}<p><input id="confirm" name="confirm" type="checkbox" value="yes" required> <label for="confirm">[[Replace the files that were copied by hand. They are kept as the previous version.||Lecserélem a kézzel bemásolt fájlokat. Előző változatként megmaradnak.]]</label></p>{{end}}
+</form>{{end}}
+</section>{{end}}{{end}}{{end}}
+{{define "plugin-try-button"}}{{with .Data.Row}}<form method="post" action="{{$.Data.List.Base}}/try"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="digest" value="{{$.Data.Digest}}"><input type="hidden" name="name" value="{{.Key}}">{{template "stay" $.Data.List}}<button type="submit" aria-label="[[Try:||Kipróbálás:]] {{.Name}}">[[Try||Kipróbálás]]</button></form>{{end}}{{end}}
+{{define "plugin-next"}}<p>[[What comes next:||Következő lépések:]] {{if .Off}}<a href="#plugin-switch">[[switch the plugin on||kapcsold be a plugint]]</a>, {{end}}{{if .SSH}}<a href="#host-title">[[approve the key of a server||hagyd jóvá egy szerver kulcsát]]</a>, {{end}}{{if or .Off .SSH}}[[then ||majd ]]{{end}}{{if .Logs}}[[read one of its logs.||olvass bele az egyik logjába.]]{{else}}[[call one of its tools.||hívd meg az egyik toolját.]]{{end}}{{if .Far}} [[Only that shows whether it reaches what it needs.||Csak ebből derül ki, hogy eléri-e, amire szüksége van.]]{{end}}</p>{{end}}
+{{define "plugin-result"}}{{$row := .Data.Row}}{{with .Data.Row.Log}}{{$l := .}}{{with .Trial}}<div class="result">
+<p><span class="status {{if $l.Stale}}off{{else if .Error}}bad{{else}}ok{{end}}">{{if .Error}}[[The trial failed: the plugin did not start||A kipróbálás nem sikerült: a plugin nem indult el]]{{else}}[[The trial succeeded: the plugin started||A kipróbálás sikerült: a plugin elindult]]{{end}}</span> <span class="muted">{{time .Time}}</span></p>
+{{if $l.Stale}}<p class="warn">[[The block, the token or a file has changed since, so this may no longer be true.||Azóta megváltozott a blokk, a token vagy valamelyik fájl, ezért ez már nem biztos, hogy igaz.]]</p>{{end}}
+{{if and $l.Far (not .Error)}}<p>[[This only tested that the plugin loads: the hub connected to no server, unless the plugin did so itself.||Ez csak a plugin betöltését ellenőrizte: a hub egyetlen szerverhez sem kapcsolódott, hacsak a plugin maga nem tette.]]</p>
+{{if not $l.Stale}}{{with $row.NextSteps}}{{template "plugin-next" .}}{{end}}{{end}}{{end}}
+{{if .Error}}<pre class="code">{{.Error}}</pre>
+{{else if not (or .NSources .NTools)}}<p>[[It would provide neither a source nor a tool.||Nem adna sem forrást, sem toolt.]]</p>
+{{else}}<dl class="facts">
+{{if .NSources}}<div><dt>[[Its sources||Forrásai]]</dt><dd>{{range $i, $s := .Sources}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}{{if gt .NSources (len .Sources)}} <span class="muted">[[in all||összesen]] {{.NSources}}</span>{{end}}</dd></div>{{end}}
+{{if .NSources}}<div><dt>[[Skill for||Skillt ad ehhez]]</dt><dd>{{range $i, $s := .Skills}}{{if $i}}, {{end}}<code>{{$s}}</code>{{else}}[[none of them||egyikhez sem]]{{end}}</dd></div>{{end}}
+{{if .NTools}}<div><dt>[[Its tools||Tooljai]]</dt><dd>{{range $i, $s := .Tools}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}{{if gt .NTools (len .Tools)}} <span class="muted">[[in all||összesen]] {{.NTools}}</span>{{end}}</dd></div>{{end}}
+</dl>{{end}}
+{{if $l.Said}}<h3>[[What it logged meanwhile||Amit közben naplózott]]</h3>
+<ul class="said" role="list">{{range $l.Said}}<li{{if .Failed}} class="bad"{{end}}>{{if .Failed}}[[error:||hiba:]] {{end}}{{.Text}}</li>{{end}}</ul>{{end}}
+</div>{{end}}{{end}}{{end}}
+{{define "setting-end"}}{{if .Note}}<p class="warn">{{.Note}}</p>{{end}}{{if .Error}}<p class="bad" id="{{.ID}}-error">{{.Error}}</p>{{end}}{{end}}
+{{define "setting-asked"}}<span class="asked">{{if .}}[[(required)||(kötelező)]]{{else}}[[(optional)||(nem kötelező)]]{{end}}</span>{{end}}
+{{define "setting"}}<div class="field"><label for="{{.ID}}">{{.Label}} {{template "setting-asked" .Required}}</label>
+{{if .Description}}<p class="hint" id="{{.ID}}-about">{{.Description}}</p>{{end}}
+{{if eq .Kind "choice"}}<select id="{{.ID}}" name="{{.Field}}" aria-describedby="{{if .Description}}{{.ID}}-about {{end}}{{.ID}}-hint"{{if .Error}} aria-invalid="true"{{end}}>
+{{range .Choices}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Text}}</option>
+{{end}}</select>{{else if eq .Kind "line"}}<input id="{{.ID}}" name="{{.Field}}" value="{{.Value}}"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Numeric}} inputmode="decimal"{{end}} autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="{{if .Description}}{{.ID}}-about {{end}}{{.ID}}-hint"{{if .Error}} aria-invalid="true"{{end}}>{{else}}<textarea id="{{.ID}}" name="{{.Field}}"{{if ne .Kind "lines"}} class="mono"{{end}} rows="{{if .Value}}6{{else}}3{{end}}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="{{if .Description}}{{.ID}}-about {{end}}{{.ID}}-hint"{{if .Error}} aria-invalid="true"{{end}}>
+{{.Value}}</textarea>{{end}}
+<div class="hint" id="{{.ID}}-hint">{{if or (eq .Kind "list") (eq .Kind "object")}}{{if .Example}}<p>{{if eq .Kind "list"}}[[A list. Copy this example and replace the values in it; keep the brackets, quotation marks and commas:||Lista. Másold be ezt a példát, és írd át benne az értékeket; a zárójelek, idézőjelek és vesszők maradjanak:]]{{else}}[[A group of values. Copy this example and replace the values in it; keep the braces, quotation marks and commas:||Összetartozó értékek. Másold be ezt a példát, és írd át benne az értékeket; a kapcsos zárójelek, idézőjelek és vesszők maradjanak:]]{{end}}</p><pre class="code">{{.Example}}</pre>{{else if eq .Kind "list"}}<p>[[A list in the form||Lista, ilyen alakban:]] <code>["…", "…"]</code></p>{{else}}<p>[[A group of values in the form||Összetartozó értékek, ilyen alakban:]] <code>{"…": "…"}</code></p>{{end}}{{else if .Example}}<p>[[Only an example, enter your own:||Csak példa, a sajátodat írd be:]] <code>{{.Example}}</code></p>{{end}}
+{{if and .Default (ne .Kind "choice")}}<p>[[If left empty:||Ha üresen hagyod:]] <code>{{.Default}}</code></p>{{end}}
+{{if .Titled}}<p>[[Its name in the plugin:||A neve a pluginben:]] <code>{{.Name}}</code></p>{{end}}</div>
+{{template "setting-end" .}}</div>{{end}}
+{{define "need-allow"}}[[Allow this access. The block has these values, but does not allow it.||Engedélyezem ezt a hozzáférést. Ezek az értékek a blokkban vannak, de nincs engedélyezve.]]{{end}}
+{{define "field-error"}}{{if .}}<p class="bad">{{.}}</p>{{end}}{{end}}
+{{define "plugin-settings"}}{{$d := .Data}}{{$row := .Data.Row}}{{$id := .Data.Head.Project.ID}}{{with $row.Settings}}
+{{if .Broken}}<p class="warn">[[The file||A plugin]] <code>plugin.json</code> [[of this plugin cannot be used:||fájlja nem használható:]] {{.Broken}}. [[The hub therefore cannot tell which settings it needs. This does not keep the plugin from running.||Ezért a hub nem tudja megmondani, milyen beállítások kellenek neki. A plugin ettől még futhat.]]</p>{{end}}
+{{if .Blocked}}<p class="bad">{{.Blocked}} [[Correct the block with Edit, at the top of the page; then the form for the settings shows here.||Javítsd ki a blokkot az oldal tetején, a Szerkesztés gombbal; utána itt megjelenik a beállítások űrlapja.]]</p>
+{{else if .Digest}}<form method="post" action="{{$d.List.Base}}/settings" class="fields settings">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="digest" value="{{$d.Digest}}"><input type="hidden" name="name" value="{{$row.Key}}"><input type="hidden" name="form" value="{{.Digest}}">{{template "stay" $d.List}}
+{{if .Fields}}<div class="from-plugin"><p class="muted">[[The names, descriptions and examples in this frame come from the author of the plugin, not from the hub.||Az ebben a keretben lévő nevek, leírások és példák a plugin szerzőjétől származnak, nem a hubtól.]]</p>
+{{range .Fields}}{{template "setting" .}}
+{{end}}</div>{{end}}
+{{with .SSH}}<fieldset class="need"><legend>[[SSH access||SSH hozzáférés]] {{template "setting-asked" (not .Optional)}}</legend>
+<p>[[The plugin wants to log in to servers. It reaches only the networks that you enter here.||A plugin szerverekre szeretne belépni. Csak azokat a hálózatokat éri el, amelyeket itt megadsz.]]</p>
+<div class="field"><label for="ssh-networks">[[Allowed networks||Engedélyezett hálózatok]]</label>
+<textarea id="ssh-networks" name="need.ssh.networks" class="mono" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="ssh-networks-hint{{if .OfExample}} ssh-networks-example{{end}}">
+{{.Networks}}</textarea>
+<p class="hint" id="ssh-networks-hint">[[The network of your servers, one per line. If you do not know it, ask the operator of the servers. Only an example of the notation:||A te szervereid hálózata, soronként egy. Ha nem ismered, a szerverek üzemeltetője tudja. Csak példa a jelölésre:]] <code>{{.ExampleNet}}</code> [[is every address that begins with||minden]] {{.ExampleBegins}}[[,|| kezdetű cím,]] <code>{{.ExampleServer}}</code> [[a single server.||egyetlen szerver.]]{{if $row.Settings.Fields}} [[A setting of the plugin above may ask for the same network in another notation; the two have to fit together.||A plugin egyik fenti beállítása kérheti más jelöléssel ugyanezt a hálózatot; a kettőnek össze kell illenie.]]{{end}}</p>{{if .OfExample}}<p class="warn" id="ssh-networks-example">[[This is the network of the example above. Are your servers really in it?||Ez a fenti példa hálózata. Biztosan ebben vannak a szervereid?]]</p>{{end}}{{template "field-error" .NetworksError}}</div>
+<div class="field-row"><div class="field"><label for="ssh-user">[[User||Felhasználó]]</label>
+<input id="ssh-user" name="need.ssh.user" value="{{.User}}" autocomplete="off" autocapitalize="none" spellcheck="false"{{if or .UserHint .PortHint}} aria-describedby="ssh-hint"{{end}}></div>
+<div class="field"><label for="ssh-port">Port</label>
+<input id="ssh-port" name="need.ssh.port" value="{{.Port}}" inputmode="numeric" placeholder="22" autocomplete="off"{{if or .UserHint .PortHint}} aria-describedby="ssh-hint"{{end}}></div>
+{{if or .UserHint .PortHint}}<p class="hint" id="ssh-hint">[[Suggested by the plugin:||A plugin javaslata:]] {{if .UserHint}}[[user||felhasználó:]] <code>{{.UserHint}}</code>{{end}}{{if and .UserHint .PortHint}}, {{end}}{{if .PortHint}}[[port||port:]] <code>{{.PortHint}}</code>{{end}}. [[Change it if your servers need something else.||Írd át, ha a szervereidhez más kell.]]</p>{{end}}</div>
+{{template "field-error" .UserError}}{{template "field-error" .PortError}}
+<div class="field"><label for="ssh-key">[[SSH key||SSH kulcs]]</label>
+<select id="ssh-key" name="need.ssh.key" aria-describedby="ssh-key-hint">
+{{range .Keys}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Text}}</option>
+{{end}}</select>
+<p class="hint" id="ssh-key-hint">{{if .NoKeys}}[[The project has no SSH key yet. Save what you have entered first, then add a key on the page||A projektben még nincs SSH kulcs. Előbb mentsd el, amit beírtál, majd vegyél fel egyet az]]{{else}}[[The keys of the project. Add a new one on the page||A projekt kulcsai. Újat az]]{{end}} <a href="/projects/{{$id}}/keys">[[SSH keys||SSH kulcsok]]</a>{{if .NoKeys}} [[and choose it here.||oldalon, és válaszd ki itt.]]{{else}}[[.|| oldalon vehetsz fel.]]{{end}}</p>{{template "field-error" .KeyError}}{{template "field-error" .KeysBad}}</div>
+{{if .Asks}}<div class="choice"><input type="checkbox" id="ssh-allow" name="need.ssh.allow" value="1"{{if .Allow}} checked{{end}}><label for="ssh-allow">{{template "need-allow"}}</label></div>{{end}}</fieldset>{{end}}
+{{with .FS}}<fieldset class="need"><legend>[[Folders on the hub's server||Mappák a hub szerverén]] {{template "setting-asked" (not .Optional)}}</legend>
+<div class="field"><label for="fs-roots">[[Folders that the plugin may read||Mappák, amelyeket a plugin olvashat]]</label>
+<textarea id="fs-roots" name="need.fs.roots" class="mono" rows="2" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="fs-roots-hint">
+{{.Roots}}</textarea>
+<p class="hint" id="fs-roots-hint">{{if .Allowed}}[[Full paths, one per line, in these folders:||Teljes útvonalak, soronként egy, ezeken a mappákon belül:]] {{range $i, $r := .Allowed}}{{if $i}}, {{end}}<code>{{$r}}</code>{{end}}.{{else}}[[This project has no allowed folder yet. Allow one first on the page||Ehhez a projekthez még nincs engedélyezett mappa. Előbb engedélyezz egyet a]]{{end}} {{if not .Allowed}}<a href="/admin/projects/{{$id}}/grants">[[Local folders and Docker containers||Helyi mappák és Docker-konténerek]]</a>[[.|| oldalon.]]{{end}}</p>{{template "field-error" .RootsError}}</div>
+{{if .Asks}}<div class="choice"><input type="checkbox" id="fs-allow" name="need.fs.allow" value="1"{{if .Allow}} checked{{end}}><label for="fs-allow">{{template "need-allow"}}</label></div>{{end}}</fieldset>{{end}}
+{{with .HTTP}}<fieldset class="need"><legend>[[Web API||Webes API]] {{template "setting-asked" (not .Optional)}}</legend>
+<div class="field"><label for="http-url">[[Address of the API||Az API címe]]</label>
+<input id="http-url" name="need.http.url" value="{{.URL}}" placeholder="[[https://||https://]]" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="http-url-hint">
+<p class="hint" id="http-url-hint">[[The plugin reaches only this address.||A plugin csak ezt a címet éri el.]]{{if .Token}} [[The API needs a token.||Az API-hoz token kell.]] {{if $row.Token}}[[Set it below, under||Lent adhatod meg,]] <a href="#token-title">[[API token||Az API tokenje]]</a>[[.|| résznél.]]{{else if not .AskToken}}[[After you save the address, this page has a field for it.||Miután elmentetted a címet, ezen az oldalon lesz hozzá mező.]]{{end}}{{end}}</p>{{template "field-error" .URLError}}</div>
+{{if .AskToken}}<div class="choice"><input type="checkbox" id="http-token" name="need.http.token" value="1"{{if .AddToken}} checked{{end}} aria-describedby="http-token-hint"><label for="http-token">[[The API needs a token: add a place for it||Az API-hoz token kell: legyen hozzá hely]]</label></div>
+<p class="hint" id="http-token-hint">[[After you save, this page has a field for the token. Until you enter it there, the plugin cannot reach the API.||Mentés után ezen az oldalon lesz mező a tokenhez. Amíg ott meg nem adod, a plugin nem éri el az API-t.]]</p>{{end}}
+{{if .Asks}}<div class="choice"><input type="checkbox" id="http-allow" name="need.http.allow" value="1"{{if .Allow}} checked{{end}}><label for="http-allow">{{template "need-allow"}}</label></div>{{end}}</fieldset>{{end}}
+{{if .Beyond}}<p class="muted">[[The block also has these, which this form does not show. They stay as they are:||A blokkban ezek is ott vannak, amelyeket ez az űrlap nem mutat. Ezek úgy maradnak, ahogy vannak:]] {{range $i, $n := .Beyond}}{{if $i}}, {{end}}<code>{{$n}}</code>{{end}}</p>{{end}}
+<div><button type="submit"{{if $row.Steps}}{{if eq $row.Steps.Next "settings"}} class="primary"{{end}}{{else if not (or (and $row.Files (not $row.Files.Any) (not $row.Files.NoChange)) (and $row.Update $row.Update.Newer))}} class="primary"{{end}} aria-label="[[Save the settings:||Beállítások mentése:]] {{$row.Name}}">[[Save settings||Beállítások mentése]]</button></div>
+</form>{{end}}{{end}}{{end}}
+{{define "plugin-steps"}}{{$csrf := .CSRF}}{{$d := .Data}}{{$base := .Data.List.Base}}{{$q := .Data.List.Q}}{{with .Data.Row}}{{$row := .}}{{with .Steps}}<section aria-labelledby="steps-title">
+<h2 id="steps-title">[[Steps to switching it on||Lépések a bekapcsolásig]]</h2>
+<ol class="steps" role="list">
+<li id="step-files"><details{{if .OpenFiles}} open{{end}}><summary><h3 class="step"><span>[[Files||Fájlok]]</span> <span class="status {{.Files.Class}}">{{.Files.State}}</span></h3></summary><div class="step-body">
+<p>{{if and $row.Git (not $row.NoSync) (ne .Next "files")}}[[Sync, above, fetches the latest version from the repository.||A legfrissebb változatot fent, a Szinkronizálás gombbal töltheted le a repóból.]]{{else if and $row.Git (not $row.NoSync)}}[[Fetch them from the repository with Sync, above. For a private one, first set the||Fent, a Szinkronizálás gombbal töltheted le őket a repóból. Privát repóhoz előbb lent add meg a]] <a href="#access-title">[[access token||hozzáférési tokent]]</a>[[ below.||.]]{{else if eq .Next "files"}}[[Add them to the server below, under||Lent,]] <a href="#files-title">[[Files of the plugin||A plugin fájljai]]</a>[[.|| résznél kerülhetnek a szerverre.]]{{else}}[[They can be replaced below, under||Lent,]] <a href="#files-title">[[Files of the plugin||A plugin fájljai]]</a>[[.|| résznél cserélhetők.]]{{end}}</p></div></details></li>
+<li id="step-settings"><details{{if .OpenSettings}} open{{end}}><summary><h3 class="step"><span>[[Settings||Beállítások]]</span> <span class="status {{.Settings.Class}}">{{.Settings.State}}</span></h3></summary><div class="step-body">
+{{template "plugin-settings" $}}
+{{if and $row.Settings (or $row.Settings.Digest $row.Settings.Blocked)}}<p class="muted">[[If you prefer, you can||Ha úgy kényelmesebb, a]] <a href="{{$base}}/edit?name={{$row.Key}}{{if $q}}&amp;q={{$q}}{{end}}">[[edit the block as JSON||blokkot JSON-ként is szerkesztheted]]</a>[[ instead.||.]]</p>
+{{else}}<p>[[||A ]]<a href="{{$base}}/edit?name={{$row.Key}}{{if $q}}&amp;q={{$q}}{{end}}">[[Edit the block||blokk szerkesztésével]]</a> [[to enter what the plugin asks for (||add meg, amit a plugin kér (]]<code>opts</code>[[) and what it may reach (||), és hogy mit érhet el (]]<code>allow</code>).{{if $row.Token}} [[Set the API token below, under||Az API tokenjét lent,]] <a href="#token-title">[[API token||Az API tokenje]]</a>[[.|| résznél.]]{{end}} [[Each plugin has its own names for its settings. You find them in the plugin's own description, for example its README file. In the block they look like this:||Minden pluginnek saját beállításnevei vannak. Ezeket a plugin saját leírásában találod, például a README fájljában. A blokkban így néznek ki:]]</p>
+<pre class="code">"opts": { "setting-name": "value" }</pre>{{end}}{{if and $row.Token $row.Settings.Digest}}<p>[[Set the API token below, under||Az API tokenjét lent,]] <a href="#token-title">[[API token||Az API tokenje]]</a>[[.|| résznél adhatod meg.]]</p>{{end}}</div></details></li>
+<li id="step-try"><details{{if .OpenTrial}} open{{end}}><summary><h3 class="step"><span>[[Try||Kipróbálás]]</span> <span class="status {{.Trial.Class}}">{{.Trial.State}}</span></h3></summary><div class="step-body">
+<p>[[The hub loads the plugin with the present files and settings, shows what it would provide, and stops it. Nothing becomes available, but the plugin's code does run.||A hub a mostani fájlokkal és beállításokkal betölti a plugint, megmutatja, mit adna, majd leállítja. Semmi nem válik elérhetővé, de a plugin kódja lefut.]]</p>
+{{template "plugin-try-button" $}}
+{{template "plugin-result" $}}</div></details></li>
+</ol>
+<p>[[Then press||Végül fent, a plugin neve mellett nyomd meg a]] <a href="#plugin-switch">[[Switch on||Bekapcsolás]]</a>[[, beside the name of the plugin. The hub tries it once more before that; if it does not start, it stays off.|| gombot. A hub előtte még egyszer kipróbálja; ha a plugin nem indul el, kikapcsolva marad.]]</p>
+</section>{{end}}{{end}}{{end}}
+{{define "plugin-try"}}<section aria-labelledby="try-title">
+<h2 id="try-title">[[Try||Kipróbálás]]</h2>
+<p>[[The hub loads the plugin once more with the present files and settings, shows what it would provide, and stops it. This does not disturb the running plugin, but the plugin's code does run.||A hub a mostani fájlokkal és beállításokkal még egyszer betölti a plugint, megmutatja, mit adna, majd leállítja. A futó plugint ez nem zavarja, de a plugin kódja lefut.]]</p>
+{{template "plugin-try-button" .}}
+{{template "plugin-result" .}}
+</section>{{end}}
+{{define "plugin-log"}}{{$list := .Data.List}}{{with .Data.Row}}{{$row := .}}{{with .Log}}<section aria-labelledby="log">
+<div class="head"><h2 id="log">[[Log||Napló]]</h2>
+<div class="actions">{{if .All}}<nav aria-label="[[Filter the log||A napló szűrése]]" class="actions"><a href="{{$list.Base}}?name={{$row.ID}}&amp;n={{.N}}{{if $list.Q}}&amp;q={{$list.Q}}{{end}}#log"{{if not .Errors}} aria-current="true"{{end}}>[[All||Mind]]</a> <a href="{{$list.Base}}?name={{$row.ID}}&amp;n={{.N}}{{if $list.Q}}&amp;q={{$list.Q}}{{end}}&amp;level=error#log"{{if .Errors}} aria-current="true"{{end}}>[[Errors only||Csak a hibák]]</a></nav>{{end}}
+<form method="get" action="{{$list.Base}}#log"><input type="hidden" name="name" value="{{$row.ID}}"><input type="hidden" name="n" value="{{.N}}">{{if $list.Q}}<input type="hidden" name="q" value="{{$list.Q}}">{{end}}{{if .Errors}}<input type="hidden" name="level" value="error">{{end}}<input type="hidden" name="at" value="{{.Now}}"><button type="submit" class="small" aria-label="[[Refresh the log||A napló frissítése]]">[[Refresh||Frissítés]]</button></form></div></div>
+{{if .Lines}}<div class="scroll" tabindex="0" role="region" aria-label="[[Log of the plugin||A plugin naplója]]"><table class="table stack log">
+<thead><tr><th>[[Time||Idő]]</th><th>[[Level||Szint]]</th><th>[[What||Mi]]</th><th>[[Text||Szöveg]]</th></tr></thead>
+<tbody>
+{{range .Lines}}<tr>
+<td data-label="[[Time||Idő]]" class="time">{{time .Time}}</td>
+<td data-label="[[Level||Szint]]">{{if .Failed}}<span class="status bad">[[error||hiba]]</span>{{else}}[[info||infó]]{{end}}</td>
+<td data-label="[[What||Mi]]">{{if .What}}{{.What}}{{else}}[[written by the plugin||a plugin írta]]{{end}}{{if and .Trial (ne (pick .What) "[[trial||kipróbálás]]")}} <span class="muted">[[(trial)||(próba)]]</span>{{end}}</td>
+<td data-label="[[Text||Szöveg]]" class="said">{{.Text}}</td>
+</tr>
+{{end}}</tbody>
+</table></div>{{else}}<p class="muted">{{if .All}}[[There are no errors among them.||Nincs köztük hiba.]]{{else}}[[There is nothing in it yet.||Még nincs benne semmi.]]{{end}}</p>{{end}}
+<p class="muted">[[The newest line is at the top.||A legújabb sor van felül.]]{{if .Cut}} [[Older ones have been dropped.||A régebbiek már kiestek.]]{{end}} [[The hub keeps at most 500 lines (256 KB) per plugin in memory, and they are gone after it restarts. The container's log keeps whether the plugin loaded and which call failed, but not the texts, because they may quote logs and calls.||A hub pluginenként legfeljebb 500 sort (256 KB-ot) tart a memóriájában, és az újraindításakor ez elvész. A konténer naplójában megmarad, hogy a plugin betöltődött-e, és melyik hívás hibázott, de a szövegek nem, mert logokból és hívásokból is idézhetnek.]]</p>
+</section>{{end}}{{end}}{{end}}
+{{define "plugin-access"}}{{with .Data.Row}}{{$row := .}}{{with .Access}}{{$set := or .Error (not .Since.IsZero)}}<section aria-labelledby="access-title">
+<h2 id="access-title">[[Access token for the repository||Hozzáférési token a repóhoz]]</h2>
+{{if .Error}}<p class="bad">{{.Error}}</p>
+{{else if .Since.IsZero}}<p>[[It is not set. Only a private repository needs one.||Nincs beállítva. Csak privát repóhoz kell.]]</p>
+{{else}}<dl class="facts">
+<div><dt>[[Set||Beállítva]]</dt><dd>{{time .Since}}</dd></div>
+<div><dt>[[For the host||Hoszt]]</dt><dd><code>{{.Host}}</code>{{if not .Fits}}<p class="warn">{{if .Now}}[[The address now has another host:||A cím hosztja most más:]] <code>{{.Now}}</code>. [[The hub does not send this token there. If that repository is private, enter a new one.||Oda a hub nem küldi el ezt a tokent. Ha az a repó privát, adj meg újat.]]{{else}}[[The block no longer has a usable git address, so the hub does not use this token.||A blokkban már nincs használható git cím, ezért a hub nem használja ezt a tokent.]]{{end}}</p>{{end}}</dd></div>
+<div><dt>[[User name||Felhasználónév]]</dt><dd><code>{{.User}}</code></dd></div>
+</dl>{{end}}
+{{if .Now}}<form method="post" action="{{$.Data.List.Base}}/git-token" class="fields">
+<input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="digest" value="{{$.Data.Digest}}"><input type="hidden" name="name" value="{{$row.Key}}">{{template "stay" $.Data.List}}
+<div class="field"><label for="git-user">[[User name||Felhasználónév]]</label>
+<input id="git-user" name="git-user" value="{{if .User}}{{.User}}{{else}}oauth2{{end}}" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="git-user-hint">
+<p class="hint" id="git-user-hint">{{template "git-user-hint"}}</p></div>
+<div class="field"><label for="git-token">{{if $set}}[[New access token||Új hozzáférési token]]{{else}}[[Access token||Hozzáférési token]]{{end}}</label>
+<div class="with-button"><input id="git-token" name="git-token" type="password" required maxlength="8192" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="git-token-hint">
+<button type="submit" aria-label="[[Save access token:||Hozzáférési token mentése:]] {{$row.Name}}">{{if $set}}[[Replace||Csere]]{{else}}[[Save||Mentés]]{{end}}</button></div>
+<p class="hint" id="git-token-hint">{{template "git-token-hint"}}</p></div>
+</form>{{end}}
+{{if $set}}<form method="post" action="{{$.Data.List.Base}}/git-token/delete"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="digest" value="{{$.Data.Digest}}"><input type="hidden" name="name" value="{{$row.Key}}">{{template "stay" $.Data.List}}<button type="submit" class="danger" aria-label="[[Delete access token:||Hozzáférési token törlése:]] {{$row.Name}}">[[Delete access token||Hozzáférési token törlése]]</button></form>{{end}}
+</section>{{end}}{{end}}{{end}}
+{{define "warning"}}<p class="warn">{{template "plugin-warning"}}</p>{{end}}
+{{define "install"}}<p>[[New plugin asks for the name of the plugin and where its files come from: an uploaded zip, the server's plugin folder or a git repository. A new plugin is added switched off. On its page you enter its settings and what it may reach, try it, and switch it on.||Az Új plugin gomb a plugin nevét kéri, és azt, honnan jönnek a fájljai: feltöltött zipből, a szerver pluginmappájából vagy git repóból. Az új plugin kikapcsolva kerül be. Az oldalán adhatod meg a beállításait és azt, hogy mit érhet el, ott próbálhatod ki, és ott kapcsolhatod be.]]</p>
+{{if .Shelf}}<p>[[In the server's plugin folder (||A szerver pluginmappájában (]]<code>HUB_PLUGIN_DIR</code>[[) the zip or the folder must have the name of the plugin:||) a plugin neve legyen a zip vagy a mappa neve:]] <code>[[&lt;name&gt;.zip||&lt;név&gt;.zip]]</code> [[or||vagy]] <code>[[&lt;name&gt;/||&lt;név&gt;/]]</code>[[. The hub never installs anything from there by itself.||. Onnan a hub magától nem telepít semmit.]]</p>
+{{else}}<p>[[The server has no plugin folder configured (||A szervernek nincs beállított pluginmappája (]]<code>HUB_PLUGIN_DIR</code>).</p>{{end}}
+<p>[[Sync fetches the latest version of the git repository in the plugin's block (||A Szinkronizálás letölti a plugin blokkjában megadott git repó (]]<code>git</code>, <code>ref</code>, <code>subdir</code>[[), replaces the plugin's folder with it, and restarts the plugins of the project. It can take up to 2 minutes.||) legfrissebb változatát, lecseréli vele a plugin mappáját, és újraindítja a projekt pluginjeit. Legfeljebb 2 percig tarthat.]]</p>
+<p>[[The address of the repository starts with||A repó címe]] <code>https://</code>[[. A private one needs an access token, which you enter on the page of the plugin.|| kezdetű. Privát repóhoz hozzáférési token kell, ezt a plugin oldalán adhatod meg.]]{{if .Hosts}} [[Allowed hosts (||Engedélyezett hosztok (]]<code>HUB_PLUGIN_GIT_HOSTS</code>): {{range $i, $h := .Hosts}}{{if $i}}, {{end}}<code>{{$h}}</code>{{end}}.{{end}}</p>
+<p class="muted">[[When a plugin is removed, its files stay on the server.||Eltávolításkor a plugin fájljai a szerveren maradnak.]]</p>{{end}}
+{{define "content"}}{{$csrf := .CSRF}}{{$d := .Data}}{{$base := .Data.List.Base}}{{$q := .Data.List.Q}}
+{{if .Data.Broken}}<p class="notice bad">{{.Data.Broken}}</p>{{end}}
+{{with .Data.Row}}{{$sync := and $d.Editable .Key .Git (not .NoSync)}}{{$edit := and $d.System $d.Editable .Key}}{{$newer := and .Update .Update.Newer}}<div class="head">
+<div><h1>{{.Name}}</h1>{{if not .Description}}<p class="muted">Lua plugin</p>{{end}}</div>
+<div class="actions" id="plugin-switch">
+<span class="status {{.Class}}">{{.State}}</span>
+{{if $edit}}{{if and .Steps .Steps.Blocked}}<button type="button" aria-disabled="true" aria-describedby="switch-why" aria-label="[[Switch on:||Bekapcsolás:]] {{.Name}}">[[Switch on||Bekapcsolás]]</button>
+{{else}}<form method="post" action="{{$base}}/disabled"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="digest" value="{{$d.Digest}}"><input type="hidden" name="name" value="{{.Key}}"><input type="hidden" name="value" value="{{if .Off}}0{{else}}1{{end}}">{{template "stay" $d.List}}<button type="submit"{{if .Steps}}{{if eq .Steps.Next "on"}} class="primary"{{end}}{{end}} aria-label="{{if .Off}}[[Switch on:||Bekapcsolás:]]{{else}}[[Switch off:||Kikapcsolás:]]{{end}} {{.Name}}"{{if .Steps}} aria-describedby="switch-why"{{end}}>{{if .Off}}[[Switch on||Bekapcsolás]]{{else}}[[Switch off||Kikapcsolás]]{{end}}</button></form>
+{{end}}{{if $sync}}<form method="post" action="{{$base}}/sync"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="digest" value="{{$d.Digest}}"><input type="hidden" name="name" value="{{.Key}}">{{template "stay" $d.List}}<button type="submit"{{if .Steps}}{{if eq .Steps.Next "files"}} class="primary"{{end}}{{else if or $newer (not (and .Settings .Settings.Digest)) (and .Files (not .Files.Any))}} class="primary"{{end}} aria-label="[[Sync:||Szinkronizálás:]] {{.Name}}">[[Sync||Szinkronizálás]]</button></form>{{end}}
+<a class="button{{if .Steps}}{{if and (eq .Steps.Next "settings") (not (and .Settings .Settings.Digest))}} primary{{end}}{{else if not (or $sync (and .Settings .Settings.Digest) (and .Files (not .Files.Any) (not .Files.NoChange)))}} primary{{end}}" href="{{$base}}/edit?name={{.Key}}{{if $q}}&amp;q={{$q}}{{end}}" aria-label="[[Edit:||Szerkesztés:]] {{.Name}}">[[Edit||Szerkesztés]]</a>
+{{end}}</div></div>
+{{if and $edit .Steps}}{{with .Steps.Note}}<p class="{{.Class}}" id="switch-why">{{.Text}}{{if .Link}} <a href="{{.To}}">{{.Link}}</a>{{end}}</p>{{end}}{{end}}
+{{if .Error}}<p class="{{if eq .Class "bad"}}bad{{else}}warn{{end}}">{{.Error}}</p>{{end}}
+{{if and $edit $.Enabled (not .Off) (ne .Class "bad")}}{{with .NextSteps}}{{template "plugin-next" .}}{{end}}{{end}}
+{{if .Description}}<p>{{.Description}}</p>{{end}}
+{{if $sync}}{{template "warning"}}{{end}}
+{{if $d.System}}<dl class="facts">
+<div><dt>Git</dt><dd>{{if .Git}}<code>{{.Git}}</code>{{if .Ref}}, <code>{{.Ref}}</code>{{end}}{{if .Subdir}}, [[folder||mappa:]] <code>{{.Subdir}}</code>{{end}}{{else if not .NoSync}}<span class="muted">–</span>{{end}}
+{{if and .NoSync (ne .NoSync .Error)}}<p class="warn">{{.NoSync}}</p>{{end}}
+{{if $edit}}{{with .Change}}<details class="change"{{if .Open}} open{{end}}><summary>[[Change||Módosítás]]</summary>
+<form method="post" action="{{$base}}/git" class="fields">
+<input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="digest" value="{{$d.Digest}}"><input type="hidden" name="name" value="{{$d.Row.Key}}">{{template "stay" $d.List}}
+<div class="field"><label for="git">[[Address of the repository||A repó címe]]</label>
+<input id="git" name="git" value="{{.URL}}" required maxlength="1000" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+<div class="field"><label for="ref">[[Branch, tag or commit||Ág, címke vagy commit]]</label>
+<input id="ref" name="ref" value="{{.Ref}}" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="ref-hint">
+<p class="hint" id="ref-hint">[[If left empty, the default branch of the repository.||Ha üresen hagyod, a repó alapértelmezett ága.]]</p></div>
+<div class="field"><label for="subdir">[[Folder in the repository||Mappa a repón belül]]</label>
+<input id="subdir" name="subdir" value="{{.Subdir}}" maxlength="500" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="subdir-hint">
+<p class="hint" id="subdir-hint">[[If left empty, the root of the repository. Saving does not fetch anything; Sync does.||Ha üresen hagyod, a repó gyökere. A mentés még nem tölt le semmit, azt a Szinkronizálás teszi.]]</p></div>
+<div><button type="submit" aria-label="[[Save the repository:||A repó mentése:]] {{$d.Row.Name}}">[[Save||Mentés]]</button></div>
+</form></details>{{end}}{{end}}</dd></div>
+{{with .Update}}<div><dt>[[Version||Változat]]</dt><dd><code title="{{.Installed.Full}}">{{.Installed.ID}}</code> <span class="muted">[[installed||telepítve]]</span>
+{{if .Changed}}<p class="warn">[[Not compared with the repository, because the files were changed on the server. Sync replaces them with those of the repository.||Nincs összehasonlítva a repóval, mert a fájlokat a szerveren módosították. A Szinkronizálás a repóban lévőkre cseréli őket.]]</p>
+{{else if .Unread}}<p><span class="status off">[[cannot be checked now||most nem ellenőrizhető]]</span></p>
+<p class="muted">[[The hub could not read the files of the plugin in time. Reload the page a little later.||A hub nem tudta időben elolvasni a plugin fájljait. Töltsd újra az oldalt kicsit később.]]</p>
+{{else if .Fixed}}<p><span class="status off">[[fixed to this commit||ehhez a commithoz rögzítve]]</span></p>
+<p class="muted">[[The block names a commit, which never changes, so there is nothing to check. For another version, enter its commit, tag or branch with Change.||A blokk egy commitot ad meg, az pedig sosem változik, ezért nincs mit ellenőrizni. Más változathoz a Módosítás alatt add meg annak a commitját, címkéjét vagy ágát.]]</p>
+{{else}}{{if .Current}}<p><span class="status ok">[[up to date||naprakész]]</span></p>
+{{else if .Newer}}<p><span class="status warn">[[a newer version:||újabb változat:]] <code title="{{.Commit}}">{{.Latest}}</code></span></p>
+{{else if .Another}}<p><span class="status warn">[[the repository has a newer commit:||a repóban újabb commit van:]] <code title="{{.Commit}}">{{.Latest}}</code></span></p>
+<p>[[It may not change the plugin: the hub compares the commits of the whole repository, not the folder.||De lehet, hogy a plugint nem érinti: a hub az egész repó commitjait hasonlítja össze, nem a mappát.]]</p>
+{{else if .Known}}<p><span class="status off">[[could not be checked||nem ellenőrizhető]]</span></p>
+<p class="warn">{{.Error}}</p>
+{{else if .Running}}<p><span class="status off">[[checking now||ellenőrzés folyamatban]]</span></p>
+{{else}}<p><span class="status off">[[not checked yet||még nem ellenőrizve]]</span></p>
+{{end}}{{if .Known}}<p class="muted">[[Last check:||Utolsó ellenőrzés:]] {{.Ago}}.{{if .Running}} [[The hub is checking the repository now; reload the page a little later.||A hub most ellenőrzi a repót; töltsd újra az oldalt kicsit később.]]{{end}}</p>
+{{else if .Running}}<p class="muted">[[Reload the page a little later.||Töltsd újra az oldalt kicsit később.]]</p>
+{{end}}{{if .Busy}}<p class="muted">[[The hub is running other checks at the moment. Reload the page a little later.||A hubon épp más ellenőrzések futnak. Töltsd újra az oldalt kicsit később.]]</p>
+{{end}}{{if .NoDigest}}<p class="muted">[[The hub cannot tell whether somebody has changed the files on the server since, as it has no checksum of them. After a Sync it usually can.||A hub nem tudja megmondani, módosította-e valaki azóta a fájlokat a szerveren, mert nincs róluk ellenőrző összege. Szinkronizálás után általában már igen.]]</p>
+{{end}}{{if $edit}}<form method="post" action="{{$base}}/update-check"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="digest" value="{{$d.Digest}}"><input type="hidden" name="name" value="{{$d.Row.Key}}">{{template "stay" $d.List}}<button type="submit" class="small" aria-label="[[Check now:||Ellenőrzés most:]] {{$d.Row.Name}}">[[Check now||Ellenőrzés most]]</button></form>{{end}}{{end}}</dd></div>{{end}}
+{{if .Other}}<div><dt>[[Difference||Eltérés]]</dt><dd><p class="warn">[[The installed files come from another address, ref or folder than the block now gives.||A telepített fájlok más címről, refről vagy mappából származnak, mint amit a blokk most megad.]]</p></dd></div>{{end}}
+</dl>{{end}}
+{{if and $d.System $d.Editable (not .Key)}}<p class="muted">[[It can only be changed on the server, in the file mcplogview.json.||Csak a szerveren, a mcplogview.json fájlban módosítható.]]</p>{{end}}
+{{$first := and $edit .Files (or .Off (not .Files.Any))}}{{if and $edit .Steps}}{{template "plugin-steps" $}}{{end}}{{if $first}}{{template "plugin-files" $}}{{end}}
+{{if not (and $edit .Off)}}<section aria-labelledby="offers-title">
+<h2 id="offers-title">[[What it does||Mit tud]]</h2>
+{{if and $edit (not .Description)}}<p class="muted">[[The plugin has no description. Use Edit to say what it is for, in the field||A pluginnek nincs leírása. A Szerkesztés gombbal, a blokk]] <code>description</code> [[of the block.||mezőjében adhatod meg, mire való.]]</p>{{end}}
+{{if not .Runs}}<p>[[The sources, skills and tools of the plugin show here while the plugin runs.||A plugin forrásai, skilljei és tooljai akkor jelennek meg itt, amikor a plugin fut.]]</p>
+{{else if not (or .Sources .Tools)}}<p>[[The plugin runs, but provides neither a source nor a tool.||A plugin fut, de nem ad sem forrást, sem toolt.]]</p>
+{{else}}{{if .Sources}}<h3>[[Sources||Források]]</h3>
+<ul class="offers" role="list">
+{{range .Sources}}<li><p><a href="{{.URL}}">{{.ID}}</a>{{if ne .Label .ID}} <span class="muted">{{.Label}}</span>{{end}}{{if .Skill}}<span class="muted">,</span> <a href="{{.SkillURL}}" aria-label="Skill: {{.ID}}">[[its skill||a skillje]]</a>{{else}}<span class="muted">, [[no skill||nincs skillje]]</span>{{end}}</p>
+{{if .Description}}<p class="text">{{.Description}}</p>{{end}}</li>
+{{end}}</ul>
+{{if .MoreSources}}<p class="muted">[[and||és még]] {{.MoreSources}} [[more source{{if ne .MoreSources 1}}s{{end}}.||forrás.]] <a href="/projects/{{$d.Head.Project.ID}}/sources">[[All of them are on the page of the sources.||Mind a források oldalán van.]]</a></p>{{end}}{{end}}
+{{if .Tools}}<h3>[[Tools||Toolok]]</h3>
+<ul class="offers" role="list">
+{{range .Tools}}<li><p><code>{{.Name}}</code></p>
+{{if .Description}}<p class="text">{{.Description}}</p>{{end}}
+{{if .Params}}<details><summary>{{.Count}} [[parameter{{if ne .Count 1}}s{{end}}||paraméter]]<span class="hide">: {{.Name}}</span></summary>
+<dl class="facts">
+{{range .Params}}<div><dt><code>{{.Name}}</code></dt><dd>{{.Type}}{{if .Required}}{{if .Type}}, {{end}}[[required||kötelező]]{{end}}{{if .Description}}<p class="text">{{.Description}}</p>{{end}}</dd></div>
+{{end}}</dl>{{if .More}}<p class="muted">[[and||és még]] {{.More}} [[more parameter{{if ne .More 1}}s{{end}}||paraméter]]</p>{{end}}</details>{{end}}</li>
+{{end}}</ul>
+{{if .MoreTools}}<p class="muted">[[and||és még]] {{.MoreTools}} [[more tool{{if ne .MoreTools 1}}s{{end}}||tool]]</p>{{end}}{{end}}{{end}}
+</section>{{end}}
+{{if and $edit (not .Off) .Settings.Any}}<section aria-labelledby="settings-title">
+<div class="head"><h2 id="settings-title">[[Settings||Beállítások]]</h2>{{if .Settings.Missing}}<p class="warn">{{.Settings.Missing}}</p>{{else if .Settings.Unfit}}<p class="warn">{{.Settings.Unfit}}</p>{{end}}</div>
+{{template "plugin-settings" $}}
+</section>{{end}}
+{{if and $edit (not $first)}}{{template "plugin-files" $}}{{end}}
+{{if $edit}}{{template "plugin-access" $}}{{end}}
+{{if .SSH}}<section aria-labelledby="host-title">
+<h2 id="host-title">[[Approve a new server||Új szerver jóváhagyása]]</h2>
+<p>[[If a plugin asks a server whose key the project does not know yet, or whose key has changed, the hub may refuse the connection. Enter the address of the server and compare the fingerprint of its key with the one the operator of the server gives you. The hub does not log in to the server for this.||Ha egy plugin olyan szervert kérdez, amelynek a kulcsát a projekt még nem ismeri, vagy a kulcs megváltozott, a hub visszautasíthatja a kapcsolatot. Add meg a szerver címét, és hasonlítsd össze a kulcs ujjlenyomatát azzal, amit a szerver üzemeltetője ad meg. A hub ehhez nem lép be a szerverre.]]</p>
+<form method="post" action="{{$base}}/check" class="fields">
+<input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.SSH}}">{{if $q}}<input type="hidden" name="q" value="{{$q}}">{{end}}
+<div class="field"><label for="host">[[IPv4 address of the server||A szerver IPv4-címe]]</label>
+<div class="with-button"><input id="host" name="host" value="{{$d.Host}}" required maxlength="64" aria-describedby="host-hint" autocomplete="off" autocapitalize="none" spellcheck="false">
+<button type="submit" aria-label="[[Fetch key:||Kulcs lekérése:]] {{.Name}}">[[Fetch key||Kulcs lekérése]]</button></div>
+<p class="hint" id="host-hint">[[The address of one of your servers, in the allowed networks||Az egyik szervered címe, az engedélyezett hálózatokból]]{{if .Nets}}: {{range $i, $n := .Nets}}{{if $i}}, {{end}}<code>{{$n}}</code>{{end}}{{if .MoreNet}} [[and||és még]] {{.MoreNet}} [[more||másik]]{{end}}{{end}}.</p></div>
+</form>
+</section>{{end}}
+{{if and $edit .Token}}<section aria-labelledby="token-title">
+<h2 id="token-title">[[API token||Az API tokenje]]</h2>
+{{with .Token}}{{if .Error}}<p class="bad">{{.Error}}</p>{{else if .Since.IsZero}}<p class="warn">[[It is not set, so the plugin cannot reach the API.||Nincs beállítva, ezért a plugin nem éri el az API-t.]]</p>{{else}}<p>[[Set:||Beállítva:]] {{time .Since}}</p>{{end}}
+<p>[[The plugin does not see the token, and this page does not show it either: you can only replace or delete it.||A plugin nem látja a tokent, és ez az oldal sem mutatja meg: csak lecserélni vagy törölni lehet.]]{{if .Shared}} [[The same token is used by:||Ugyanezt a tokent használja:]] {{range $i, $n := .Shared}}{{if $i}}, {{end}}{{$n}}{{end}}.{{end}}</p>
+{{if .Plain}}<p class="warn">[[The API address starts with||Az API címe]] <code>http://</code>[[, so the token travels over the network unencrypted.|| kezdetű, ezért a token titkosítatlanul megy a hálózaton.]]</p>{{end}}{{end}}
+<form method="post" action="{{$base}}/token" class="fields">
+<input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="digest" value="{{$d.Digest}}"><input type="hidden" name="name" value="{{.Key}}">{{template "stay" $d.List}}
+<div class="field"><label for="token">{{if .Token.Since.IsZero}}Token{{else}}[[New token||Új token]]{{end}}</label>
+<div class="with-button"><input id="token" name="token" type="password" required maxlength="8192" autocomplete="off" autocapitalize="none" spellcheck="false">
+<button type="submit"{{if .Steps}}{{if eq .Steps.Next "token"}} class="primary"{{end}}{{end}} aria-label="[[Save token:||Token mentése:]] {{.Name}}">{{if .Token.Since.IsZero}}[[Save||Mentés]]{{else}}[[Replace||Csere]]{{end}}</button></div></div>
+</form>
+{{if not .Token.Since.IsZero}}<form method="post" action="{{$base}}/token/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="digest" value="{{$d.Digest}}"><input type="hidden" name="name" value="{{.Key}}">{{template "stay" $d.List}}<button type="submit" class="danger" aria-label="[[Delete token:||Token törlése:]] {{.Name}}">[[Delete token||Token törlése]]</button></form>{{end}}
+</section>{{end}}
+{{if and $edit (not .Off)}}{{template "plugin-try" $}}{{end}}
+{{if $d.System}}{{template "plugin-log" $}}{{end}}
+{{if $edit}}<section aria-labelledby="manage-title">
+<h2 id="manage-title">[[Remove||Eltávolítás]]</h2>
+<p>[[The settings of the plugin are lost; its files stay on the server.||A plugin beállításai elvesznek, a fájljai a szerveren maradnak.]]</p>
+<div class="actions">
+<form method="post" action="{{$base}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="digest" value="{{$d.Digest}}"><input type="hidden" name="name" value="{{.Key}}">{{template "stay" $d.List}}<button type="submit" class="danger" aria-label="[[Remove:||Eltávolítás:]] {{.Name}}">[[Remove||Eltávolítás]]</button></form>
+</div>
+</section>{{end}}
+{{else}}{{if .Data.List.Total}}<div class="blank"><p>[[Choose a plugin from the list to see what it does and how it is running.||Válassz egy plugint a listából: itt nyílik meg, mit tud és hogyan működik.]]</p>
+{{if .Data.SSH}}<p>[[If a plugin asks a new server, or the key of a server has changed, you can approve the key on the page of the plugin.||Ha egy plugin új szervert kérdez, vagy egy szerver kulcsa megváltozott, a kulcsot a plugin oldalán lehet jóváhagyni.]]</p>{{end}}</div>{{end}}{{end}}
+{{if not .Data.System}}<p class="muted">[[Only a system administrator can add, change or switch off a plugin, because it runs on the hub's server.||Plugint csak rendszeradmin vehet fel, módosíthat vagy kapcsolhat ki, mert a plugin a hub szerverén fut.]]</p>
+{{else if .Data.Row}}<details class="fold"><summary>[[Install||Telepítés]]</summary>{{template "install" .Data}}</details>
+{{else}}<section aria-labelledby="sync-title">
+<h2 id="sync-title">[[Install||Telepítés]]</h2>
+{{template "warning"}}
+{{template "install" .Data}}
+</section>{{end}}{{end}}

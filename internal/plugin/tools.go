@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	lua "github.com/yuin/gopher-lua"
 )
 
@@ -28,33 +30,40 @@ type ToolSink interface {
 	Remove(name string)
 }
 
-// tool is a registered tool of a loaded plugin.
+// tool is a tool as one instance registered it, published like source.
 type tool struct {
 	def      ToolDef
-	p        *instance
+	p        *pool
 	handler  *lua.LFunction
 	resolved *jsonschema.Resolved
 }
 
-// call validates args and runs the handler under the plugin's call lock.
+// call validates args and runs the handler on a free instance.
 func (t *tool) call(ctx context.Context, args map[string]any) (any, error) {
 	if args == nil {
 		args = map[string]any{}
 	}
 	if err := t.resolved.Validate(args); err != nil {
+		t.p.failed(ctx, "tool "+t.def.Name, errArguments)
 		return nil, fmt.Errorf("invalid arguments for %s: %w", t.def.Name, err)
 	}
 	var out any
-	err := t.p.do(ctx, "tool "+t.def.Name, func(ctx context.Context) error {
-		L := t.p.vm.L
-		res, err := t.p.vm.call(ctx, t.handler, toLua(L, args))
+	err := t.p.do(ctx, "tool "+t.def.Name, func(ctx context.Context, in *instance) error {
+		L := in.vm.L
+		res, err := in.vm.call(ctx, in.tool(t.def.Name).handler, toLua(L, args))
 		if err != nil {
 			return err
 		}
 		out, err = fromLua(first(res))
 		return err
 	})
+	t.p.failed(ctx, "tool "+t.def.Name, err, args)
 	return out, err
+}
+
+// tool returns the instance's own registration of a tool its pool published.
+func (p *instance) tool(name string) *tool {
+	return p.tools[slices.IndexFunc(p.tools, func(t *tool) bool { return t.def.Name == name })]
 }
 
 // SetSink sets where tools are published and immediately adds the tools that
@@ -95,7 +104,7 @@ func (p *instance) luaRegisterTool(L *lua.LState) int {
 		return 0
 	}
 	if owner, ok := p.toolTaken[name]; ok {
-		L.RaiseError("mcp.tool.register: name %q is already used by %s", name, owner)
+		p.raiseTaken(L, "tool", name, owner, fmt.Sprintf("mcp.tool.register: name %q is already used by %s", name, owner))
 		return 0
 	}
 	for _, o := range p.tools {
@@ -114,12 +123,31 @@ func (p *instance) luaRegisterTool(L *lua.LState) int {
 		L.RaiseError("mcp.tool.register: %s", err.Error())
 		return 0
 	}
+	def := ToolDef{Name: name, Description: stringField(L, t, "description"), Plugin: p.name, Schema: schema}
+	if err := publishable(def); err != nil {
+		L.RaiseError("mcp.tool.register: %s", err.Error())
+		return 0
+	}
 	p.tools = append(p.tools, &tool{
-		def:     ToolDef{Name: name, Description: stringField(L, t, "description"), Plugin: p.name, Schema: schema},
-		p:       p,
+		def:     def,
+		p:       p.pool,
 		handler: handler, resolved: resolved,
 	})
 	return 0
+}
+
+// publishable tries the tool on a server of its own: the SDK panics on a schema
+// it does not accept, such as one with a wrong x-mcp-header, and that must only
+// fail this plugin.
+func publishable(def ToolDef) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("invalid schema: %v", r)
+		}
+	}()
+	mcp.NewServer(&mcp.Implementation{Name: "check", Version: "0"}, nil).
+		AddTool(&mcp.Tool{Name: def.Name, Description: def.Description, InputSchema: def.Schema}, nil)
+	return nil
 }
 
 // toolSchema converts and checks a Lua schema value (nil: any object).
