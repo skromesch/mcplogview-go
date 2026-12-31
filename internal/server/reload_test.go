@@ -77,6 +77,7 @@ func TestRunningServerPicksUpEnableDisable(t *testing.T) {
 	}
 	writeCfg(t, cfgPath, body("", `,"disabled":true`))
 
+	before, _ := os.Stat(cfgPath)
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +87,7 @@ func TestRunningServerPicksUpEnableDisable(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go WatchConfig(ctx, rt, cfgPath, 30*time.Millisecond)
+	go WatchConfig(ctx, rt, cfgPath, before, 30*time.Millisecond)
 
 	st, ct := mcp.NewInMemoryTransports()
 	if _, err := New(rt).Connect(ctx, st, nil); err != nil {
@@ -146,11 +147,29 @@ func TestWatchConfigStopsOnContextCancel(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { WatchConfig(ctx, rt, p, 10*time.Millisecond); close(done) }()
+	go func() { WatchConfig(ctx, rt, p, nil, 10*time.Millisecond); close(done) }()
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("watcher did not stop")
 	}
+}
+
+// Loading the plugins can take long. What changes meanwhile must not be missed.
+func TestWatchConfigSeesChangesFromBeforeItStarted(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.json")
+	writeCfg(t, p, `{"logging":{"enabled":false},"transport":{"authToken":"old-token-0123456789"}}`)
+	before, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCfg(t, p, `{"logging":{"enabled":false},"transport":{"authToken":"new-token-0123456789"}}`)
+	rt := NewRuntime(cfg, serverlog.Noop())
+	go WatchConfig(t.Context(), rt, p, before, 10*time.Millisecond)
+	waitFor(t, "the new token", func() bool { return rt.Config().Transport.AuthToken == "new-token-0123456789" })
 }

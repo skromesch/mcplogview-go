@@ -1,0 +1,3 @@
+{{define "content"}}<h1>[[Error||Hiba]]</h1>
+<p>{{.Data.Message}}</p>
+<p>{{if .User.ID}}<a class="button" href="/">[[Back to the projects||Vissza a projektekhez]]</a>{{else}}<a class="button" href="/login">[[Sign in again||Új belépés]]</a>{{end}}</p>{{end}}

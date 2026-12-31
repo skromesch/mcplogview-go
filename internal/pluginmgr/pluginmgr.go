@@ -1,9 +1,11 @@
-// Package pluginmgr installs Lua plugins from git: it clones them into the
-// first plugin directory, pins them in a lock file and removes them again.
+// Package pluginmgr installs Lua plugins from git, a folder or a zip file: it
+// puts them into the first plugin directory, pins them in a lock file and
+// removes them again.
 package pluginmgr
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,14 +63,20 @@ var gitRun = func(ctx context.Context, dir string, args ...string) (string, erro
 	return stdout.String(), nil
 }
 
-// LockEntry pins one plugin to a commit.
+// LockEntry pins one plugin to a commit, or to the digest of its files.
 type LockEntry struct {
-	Git    string `json:"git"`
+	Git    string `json:"git,omitempty"`
 	Ref    string `json:"ref,omitempty"`
-	Commit string `json:"commit"`
+	Subdir string `json:"subdir,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	Path   string `json:"path,omitempty"`   // as in the config
+	SHA256 string `json:"sha256,omitempty"` // see Source.Digest; the hub also has it beside a Commit
+	From   string `json:"from,omitempty"`   // used by the hub: "upload" or "folder"
 }
 
-// Lock maps plugin names to their pinned commits.
+func (e LockEntry) pinned() string { return cmp.Or(e.Commit, e.SHA256) }
+
+// Lock maps plugin names to what they are pinned to.
 type Lock map[string]LockEntry
 
 // ReadLock reads a lock file; a missing file is an empty lock.
@@ -117,7 +125,7 @@ func WriteLock(path string, lock Lock) error {
 	return err
 }
 
-// Manager syncs, lists and removes the git plugins of one config.
+// Manager syncs, lists and removes the plugins of one config that have a "git" or "path".
 type Manager struct {
 	Config   config.Config // finalized
 	LockPath string
@@ -136,12 +144,15 @@ func short(sha string) string {
 	return sha
 }
 
-// selected returns the git plugins, or the named ones (which must have git).
+const installWarning = "warning: plugins run code with your user's rights; review a plugin before enabling it"
+
+// selected returns the plugins to install, or the named ones (which must have
+// git or path).
 func (m *Manager) selected(names []string) ([]config.PluginRef, error) {
 	if len(names) == 0 {
 		var refs []config.PluginRef
 		for _, p := range m.Config.Plugins {
-			if p.Git != "" {
+			if p.Git != "" || p.Path != "" {
 				refs = append(refs, p)
 			}
 		}
@@ -152,8 +163,8 @@ func (m *Manager) selected(names []string) ([]config.PluginRef, error) {
 		found := false
 		for _, p := range m.Config.Plugins {
 			if p.Name == n {
-				if p.Git == "" {
-					return nil, fmt.Errorf("plugin %s has no git URL in the config", n)
+				if p.Git == "" && p.Path == "" {
+					return nil, fmt.Errorf("plugin %s has no git URL and no path in the config", n)
 				}
 				refs = append(refs, p)
 				found = true
@@ -167,16 +178,14 @@ func (m *Manager) selected(names []string) ([]config.PluginRef, error) {
 	return refs, nil
 }
 
-// Sync installs or updates the git plugins (all, or the named ones). Locked
-// plugins stay on their commit unless update is set.
+// Sync installs or updates the plugins (all, or the named ones). Locked plugins
+// stay on their commit or files unless update is set.
 func (m *Manager) Sync(ctx context.Context, names []string, update bool) error {
-	if _, err := exec.LookPath("git"); err != nil {
-		return errors.New("git is not installed or not in PATH; plugin sync needs it")
-	}
 	refs, err := m.selected(names)
 	if err != nil {
 		return err
 	}
+	_, noGit := exec.LookPath("git")
 	lock, err := ReadLock(m.LockPath)
 	if err != nil {
 		return err
@@ -187,14 +196,30 @@ func (m *Manager) Sync(ctx context.Context, names []string, update bool) error {
 	warned := false
 	var errs []error
 	for _, p := range refs {
-		action, commit, err := m.syncOne(ctx, p, lock, update, &warned)
+		entry := LockEntry{Git: p.Git, Ref: p.Ref, Subdir: p.Subdir, Path: p.Path}
+		var action string
+		var err error
+		switch {
+		case p.Path != "":
+			action, entry.SHA256, err = m.syncFiles(ctx, p, lock, update, &warned)
+		case noGit != nil:
+			err = errors.New("git is not installed or not in PATH; plugin sync needs it")
+		case p.Subdir != "":
+			action, entry.Commit, err = m.syncSubdir(ctx, p, lock, update, &warned)
+		default:
+			var back func(bool)
+			if back, err = m.leaveSubdir(ctx, p); err == nil {
+				action, entry.Commit, err = m.syncOne(ctx, p, lock, update, &warned)
+				back(err == nil)
+			}
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", p.Name, err))
 			fmt.Fprintf(m.Out, "%s  failed  %v\n", p.Name, err)
 			continue
 		}
-		lock[p.Name] = LockEntry{Git: p.Git, Ref: p.Ref, Commit: commit}
-		fmt.Fprintf(m.Out, "%s  %s  %s\n", p.Name, action, short(commit))
+		lock[p.Name] = entry
+		fmt.Fprintf(m.Out, "%s  %s  %s\n", p.Name, action, short(entry.pinned()))
 	}
 	if len(refs) > 0 {
 		if err := WriteLock(m.LockPath, lock); err != nil {
@@ -217,7 +242,7 @@ func (m *Manager) syncOne(ctx context.Context, p config.PluginRef, lock Lock, up
 		before, _ = revParse(ctx, dest, "HEAD")
 	} else {
 		if !*warned {
-			fmt.Fprintln(m.Out, "warning: plugins run code with your user's rights; review a plugin before enabling it")
+			fmt.Fprintln(m.Out, installWarning)
 			*warned = true
 		}
 		if _, err := gitRun(ctx, m.Dir(), "clone", "--quiet", "--", p.Git, dest); err != nil {
@@ -294,9 +319,9 @@ const (
 	StateOK       = "ok"
 	StateMissing  = "missing"
 	StateDirty    = "dirty"
-	StateMismatch = "mismatch" // installed commit differs from the lock
-	StateForeign  = "foreign"  // not a git clone of the configured URL
-	StateLocal    = "local"    // not installed from git
+	StateMismatch = "mismatch" // installed commit or files differ from the lock
+	StateForeign  = "foreign"  // not a git clone of the configured URL, or not installed from a path
+	StateLocal    = "local"    // not installed by sync
 )
 
 // Row describes one configured plugin.
@@ -304,8 +329,10 @@ type Row struct {
 	Name      string
 	Enabled   bool
 	Git, Ref  string
-	Locked    string // commit from the lock file
-	Installed string // checked-out commit
+	Subdir    string
+	Path      string // as in the config
+	Locked    string // commit or digest from the lock file
+	Installed string // checked-out commit or digest of the installed files
 	State     string
 }
 
@@ -318,15 +345,20 @@ func (m *Manager) List() ([]Row, error) {
 	ctx := context.Background()
 	rows := make([]Row, 0, len(m.Config.Plugins))
 	for _, p := range m.Config.Plugins {
-		r := Row{Name: p.Name, Enabled: p.IsEnabled(), Git: p.Git, Ref: p.Ref, Locked: lock[p.Name].Commit}
+		r := Row{Name: p.Name, Enabled: p.IsEnabled(), Git: p.Git, Ref: p.Ref, Subdir: p.Subdir, Path: p.Path, Locked: lock[p.Name].pinned()}
 		dest := m.dest(p.Name)
 		switch {
+		case p.Path != "", p.Subdir != "":
+			m.listFiles(ctx, &r)
 		case p.Git == "":
 			r.State = StateLocal
 		case !exists(dest):
 			r.State = StateMissing
 		case m.checkClone(ctx, dest, p.Git) != nil:
 			r.State = StateForeign
+			if mk, dirty, err := m.installedMarker(ctx, p.Name); err == nil && !dirty && mk.Git == p.Git {
+				r.Installed, r.State = mk.Commit, StateMismatch // from when it had a subdir
+			}
 		default:
 			r.Installed, _ = revParse(ctx, dest, "HEAD")
 			status, err := gitRun(ctx, dest, "status", "--porcelain")
@@ -360,9 +392,14 @@ func (m *Manager) Remove(name string) error {
 	if !ok {
 		return fmt.Errorf("plugin %s was not installed by sync (no entry in %s)", name, m.LockPath)
 	}
-	dest := m.dest(name)
+	dest, dirty := m.dest(name), false
 	if exists(dest) {
-		if err := m.checkClone(context.Background(), dest, e.Git); err != nil {
+		if e.Git != "" && e.Subdir == "" {
+			err = m.checkClone(context.Background(), dest, e.Git)
+		} else if _, dirty, err = m.installedFiles(context.Background(), name); errors.Is(err, errNotOurs) {
+			err = fmt.Errorf("%s was %w; remove it yourself", dest, err)
+		}
+		if err != nil {
 			return err
 		}
 		if err := os.RemoveAll(dest); err != nil {
@@ -372,6 +409,9 @@ func (m *Manager) Remove(name string) error {
 	delete(lock, name)
 	if err := WriteLock(m.LockPath, lock); err != nil {
 		return err
+	}
+	if dirty {
+		fmt.Fprintf(m.Out, "note: the files in %s had been changed since sync installed them; the changes are gone\n", dest)
 	}
 	fmt.Fprintf(m.Out, "removed %s; remove it from \"plugins\" in the config too, or the next sync installs it again\n", dest)
 	return nil

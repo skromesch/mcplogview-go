@@ -1,0 +1,40 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "where"}}{{template "project-where" .Data.Head}}{{end}}
+{{define "kind"}}{{template "split" .Data.List}}{{end}}
+{{define "list"}}{{template "list-column" .Data.List}}{{end}}
+{{define "host-key"}}<dl class="facts">
+<div><dt>[[Server||Szerver]]</dt><dd><code>{{.Host}}:{{.Port}}</code></dd></div>
+<div><dt>[[Key type||A kulcs típusa]]</dt><dd>{{.Key.Type}}</dd></div>
+<div><dt>[[Fingerprint||Ujjlenyomat]]</dt><dd><code>{{.Key.Fingerprint}}</code></dd></div>
+</dl>{{end}}
+{{define "fields"}}{{range .}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}{{end}}
+{{define "filter-field"}}{{if .Q}}<input type="hidden" name="q" value="{{.Q}}">{{end}}{{end}}
+{{define "content"}}{{$list := .Data.Base}}<div class="head"><div>
+<h1>{{if .Data.Plugin}}[[Approve server:||Szerver jóváhagyása:]] {{.Data.Plugin}}{{else}}[[Check:||Ellenőrzés:]] {{.Data.Entry.ID}}{{end}}</h1>
+{{if .Data.Target}}<p><code>{{.Data.Target}}</code></p>{{end}}</div></div>
+{{if eq .Data.State "ok"}}<p><span class="status ok">[[OK||rendben]]</span> [[The log can be read.||A log olvasható.]]</p>
+{{else if eq .Data.State "trusted"}}<p><span class="status ok">[[approved||jóváhagyva]]</span> {{if .Data.Trusted}}[[You accepted the key; the project trusts it from now on.||A kulcsot elfogadtad, a projekt mostantól megbízik benne.]]{{else}}[[The project already trusts this key.||A projekt már megbízik ebben a kulcsban.]]{{end}}</p>
+<p>[[The hub only fetched the server's key and did not log in. The plugin connects at its next call: run the tool again that failed because of the server's key. If the server then refuses the plugin, the public half of its SSH key still has to be added there to the file||A hub csak a szerver kulcsát kérte le, nem lépett be rá. A plugin a következő hívásakor csatlakozik: futtasd újra azt a toolt, amelyik a szerver kulcsa miatt hibát adott. Ha a szerver ekkor nem engedi be a plugint, az SSH kulcsának nyilvános felét még fel kell venni ott az]] <code>authorized_keys</code>[[; you can copy it from the page|| fájlba; az]] <a href="/projects/{{.Data.Head.Project.ID}}/keys">[[SSH keys||SSH kulcsok]]</a>[[.|| oldalról másolható ki.]]</p>
+{{else if eq .Data.State "bad"}}<p><span class="status bad">[[error||hiba]]</span> {{.Data.Msg}}</p>
+{{if .Data.Detail}}<pre class="code">{{.Data.Detail}}</pre>{{end}}
+{{if .Data.Trusted}}<p>[[You accepted the key; the project trusts it from now on.||A kulcsot elfogadtad, a projekt mostantól megbízik benne.]]</p>{{end}}
+{{else if eq .Data.State "unknown"}}<h2>[[Unknown server||Ismeretlen szerver]]</h2>
+<p>[[The project has not connected to this server before. Compare the fingerprint with the one the operator of the server gives you, and accept it only if they match.||Ehhez a szerverhez még nem csatlakozott a projekt. Hasonlítsd össze az ujjlenyomatot azzal, amit a szerver üzemeltetője ad meg, és csak egyezéskor fogadd el.]]</p>
+{{template "host-key" .Data}}
+<p class="muted">[[This command prints it on the server:||A szerveren ez a parancs írja ki:]] <code>ssh-keyscan -p {{.Data.Port}} localhost | ssh-keygen -lf -</code></p>
+<form method="post" action="{{$list}}/trust" class="actions"><input type="hidden" name="csrf" value="{{.CSRF}}">{{template "fields" .Data.Trust}}{{template "filter-field" .Data.List}}
+<button type="submit" class="primary">[[I trust it||Megbízom benne]]</button></form>
+{{else if eq .Data.State "changed"}}<h2 class="bad">[[The server's key has changed||A szerver kulcsa megváltozott]]</h2>
+<p>[[This is not the key you trusted so far. The server may have been reinstalled, but it is also possible that somebody else's machine answers in its name. The hub did not connect.||Ez a kulcs nem az, amelyben eddig megbíztál. Lehet, hogy újratelepítették a szervert, de az is, hogy valaki más gépe válaszol a nevében. A hub nem csatlakozott.]]</p>
+<h3>[[Key so far||Eddigi kulcs]]</h3>
+{{range .Data.Old}}<p>{{.Type}} <code>{{.Fingerprint}}</code></p>{{end}}
+<h3>[[New key||Új kulcs]]</h3>
+{{template "host-key" .Data}}
+<form method="post" action="{{$list}}/trust" class="actions"><input type="hidden" name="csrf" value="{{.CSRF}}">{{template "fields" .Data.Trust}}{{template "filter-field" .Data.List}}
+<button type="submit" class="danger">[[Continue to accepting the new key||Tovább az új kulcs elfogadásához]]</button></form>{{end}}
+{{if .Data.Kept}}<p class="warn">[[The old key is still valid beside the new one, because a line of the known_hosts file with a pattern (* or ?) allows it. A system administrator can delete that line on the server.||Az új kulcs mellett a régi kulcs is érvényben maradt, mert a known_hosts fájl egy mintával (* vagy ?) megadott sora engedi. Ezt a sort egy rendszeradmin tudja törölni a szerveren.]]</p>
+{{range .Data.Kept}}<p>{{.Type}} <code>{{.Fingerprint}}</code></p>{{end}}{{end}}
+{{if and .Data.Key (or (eq .Data.State "ok") (eq .Data.State "bad") (eq .Data.State "trusted"))}}{{template "host-key" .Data}}{{end}}
+<div class="actions again"><form method="post" action="{{$list}}/check"><input type="hidden" name="csrf" value="{{.CSRF}}">{{template "fields" .Data.Again}}{{template "filter-field" .Data.List}}<button type="submit">{{if .Data.Plugin}}[[Fetch the key again||Kulcs lekérése újra]]{{else}}[[Check again||Ellenőrzés újra]]{{end}}</button></form>
+<a class="button" href="{{.Data.Item}}">{{if .Data.Plugin}}[[Back to the plugin||Vissza a pluginhez]]{{else}}[[Back to the source||Vissza a forráshoz]]{{end}}</a></div>{{end}}

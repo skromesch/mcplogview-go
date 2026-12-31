@@ -138,6 +138,30 @@ func (v *vm) runFile(ctx context.Context, path string) (lua.LValue, error) {
 
 // runFileAs is runFile with chunk as the name shown in error positions.
 func (v *vm) runFileAs(ctx context.Context, path, chunk string) (lua.LValue, error) {
+	fn, err := v.compile(path, chunk)
+	if err != nil {
+		return nil, err
+	}
+	out, err := v.call(ctx, fn)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return lua.LNil, nil
+	}
+	return out[0], nil
+}
+
+// CheckSyntax reports whether a file is Lua code, without running it. chunk is
+// its name in the error.
+func CheckSyntax(path, chunk string) error {
+	v := newVM()
+	defer v.L.Close()
+	_, err := v.compile(path, chunk)
+	return err
+}
+
+func (v *vm) compile(path, chunk string) (*lua.LFunction, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -157,14 +181,7 @@ func (v *vm) runFileAs(ctx context.Context, path, chunk string) (lua.LValue, err
 	if err != nil {
 		return nil, fmt.Errorf("%s", loadErrMessage(err))
 	}
-	out, err := v.call(ctx, fn)
-	if err != nil {
-		return nil, err
-	}
-	if len(out) == 0 {
-		return lua.LNil, nil
-	}
-	return out[0], nil
+	return fn, nil
 }
 
 func loadErrMessage(err error) string {

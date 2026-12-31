@@ -150,3 +150,64 @@ func TestEnableDisablePlugins(t *testing.T) {
 		t.Fatalf("%d %q", code, errOut)
 	}
 }
+
+func TestPluginFromAFolder(t *testing.T) {
+	work := sandbox(t)
+	src := filepath.Join(work, "src")
+	_ = os.MkdirAll(src, 0o755)
+	_ = os.WriteFile(filepath.Join(src, "init.lua"), []byte("return { api_version = 1 }"), 0o644)
+	_ = os.WriteFile(filepath.Join(work, "mcplogview.json"), []byte(`{"plugins": [{"name": "demo", "path": "src"}]}`), 0o644)
+	t.Setenv("PATH", "") // git is not needed
+	if code, out, errOut := run(t, "plugin", "sync"); code != 0 || !strings.Contains(out, "demo  installed") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := run(t, "plugin", "list"); code != 0 || !strings.Contains(out, "src") || !strings.Contains(out, " ok ") || !strings.Contains(out, "load OK") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := run(t, "plugin", "remove", "demo"); code != 0 || !strings.Contains(out, "removed") {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+}
+
+// What plugin.json says is told as a warning and changes nothing else.
+func TestPluginManifestWarnings(t *testing.T) {
+	work := sandbox(t)
+	write := func(name, text string) {
+		t.Helper()
+		p := filepath.Join(work, filepath.FromSlash(name))
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const lua = "return { api_version = 1 }"
+	needs := `{"options":{"region":{"type":"string","required":true},"mode":{"type":"string","required":true},"other":{"type":"string"}}}`
+	write("src/init.lua", lua)
+	write("src/plugin.json", needs)
+	write("plugins/bad/init.lua", lua)
+	write("plugins/bad/plugin.json", "{\n\u202e")
+	write("plugins/set/init.lua", lua)
+	write("plugins/set/plugin.json", needs)
+	write("plugins/plain/init.lua", lua)
+	write("mcplogview.json", `{"logging":{"enabled":true,"path":"self.log"},"plugins": [{"name":"demo","path":"src","opts":{"mode":"x"}},{"name":"bad"},{"name":"set","opts":{"mode":"x","region":"y"}},{"name":"plain"},
+		{"name":"off","enabled":false}]}`)
+	write("plugins/off/init.lua", lua)
+	write("plugins/off/plugin.json", needs)
+
+	missing := `warning: plugin demo: "opts" has no value for: region (required by its plugin.json)`
+	malformed := `warning: plugin bad: its plugin.json is ignored: it is not valid JSON (line 2)`
+	code, out, errOut := run(t, "plugin", "sync")
+	if code != 0 || !strings.Contains(out, "demo  installed") || strings.Contains(out, "plugin.json") || !strings.Contains(errOut, missing) {
+		t.Fatalf("%d %q %q", code, out, errOut)
+	}
+	if code, _, errOut = run(t, "plugin", "sync", "demo"); code != 0 || strings.Count(errOut, "\n") != 1 || !strings.Contains(errOut, missing) {
+		t.Fatalf("%d %q", code, errOut)
+	}
+	code, out, errOut = run(t, "plugin", "list")
+	if code != 0 || strings.Count(out, "load OK") != 4 || strings.Contains(out, "warning") {
+		t.Fatalf("%d %q", code, out)
+	}
+	if !strings.Contains(errOut, missing) || !strings.Contains(errOut, malformed) || !strings.Contains(errOut, "plugin off: \"opts\" has no value for: region, mode") || strings.Count(errOut, "\n") != 3 {
+		t.Fatalf("%q", errOut)
+	}
+}

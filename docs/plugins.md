@@ -12,8 +12,8 @@ A plugin can:
 - register the usage **skill** of its source,
 - react to **events** (config reload, before/after any tool call, shutdown) and deny tool calls on a
   best-effort basis (`before_tool` is advisory, not an access-control boundary; see [`mcp.on`](#mcpon)),
-- use two optional **capabilities** the admin grants per plugin: `ssh` (run commands on hosts in an allowed
-  network) and `fs` (read local files under allowed directories).
+- use three optional **capabilities** the admin grants per plugin: `ssh` (run commands on hosts in an allowed
+  network), `fs` (read local files under allowed directories) and `http` (read one web API).
 
 Plugins are off by default. With no `plugins` in the config nothing changes for existing setups.
 
@@ -23,7 +23,7 @@ Plugin files are looked up in the directories listed in `pluginDirs` (default: a
 the config file). For a plugin named `foo`, the first directory that contains
 
 - `foo.lua`, or
-- `foo/init.lua`
+- `foo/init.lua` (with an optional [`plugin.json`](#pluginjson-what-a-plugin-needs) beside it)
 
 wins (in that order within a directory). A plugin that is configured but cannot be found is reported as a load
 failure; the other plugins are not affected.
@@ -52,16 +52,16 @@ Two top-level keys in the [config file](configuration.md):
   "pluginDirs": ["plugins"],
   "plugins": [
     {
-      "name": "stations",
+      "name": "webservers",
       "enabled": true,
       "allow": ["ssh"],
       "ssh": {
         "allowedCIDRs": ["192.0.2.0/24"],
-        "user": "logreader",
-        "identityFile": "~/.ssh/stations_key"
+        "user": "logs",
+        "identityFile": "~/.ssh/web_key"
       },
       "timeoutSeconds": 120,
-      "opts": { "subnet": "192.0.2" }
+      "opts": { "environment": "live-eu", "order": "newest", "servers": ["192.0.2.11", "192.0.2.12"] }
     }
   ]
 }
@@ -79,13 +79,18 @@ Two top-level keys in the [config file](configuration.md):
 |-----|---------|---------|
 | `name` | required | Plugin name: lowercase letters, digits, `_`, `-`, starting with a letter or digit. Must be unique. It selects the file (`<name>.lua` / `<name>/init.lua`) |
 | `enabled` | `true` | `false` keeps the entry in the config but does not load the plugin (`mcplogview enable/disable NAME` or `mcplogview configure` → Plugins switch it) |
-| `allow` | `[]` | Capabilities granted to the plugin: `"ssh"` and/or `"fs"`. Anything else is rejected. Without a capability, the matching `mcp.ssh` / `mcp.fs` does not exist for the plugin |
+| `allow` | `[]` | Capabilities granted to the plugin: `"ssh"`, `"fs"` and/or `"http"`. Anything else is rejected. Without a capability, the matching `mcp.ssh` / `mcp.fs` / `mcp.http` does not exist for the plugin |
 | `ssh` | none | Required when `allow` contains `"ssh"`, see below |
 | `fs` | none | Required when `allow` contains `"fs"`, see below |
+| `http` | none | Required when `allow` contains `"http"`, see below |
 | `timeoutSeconds` | `0` = 120 | Time limit for one call into the plugin (loading, a tool call, a `children` / `read` call, a hook). 0 to 600. Loading and `setup` run synchronously at startup, before the server answers `initialize` |
+| `instances` | `0` = 1 | How many calls the plugin serves in parallel, 1 to 16, each in its own Lua state; see [Parallel instances](#parallel-instances). An embedding program can choose another default |
 | `opts` | none | Any JSON object; handed to `setup(opts)` as a Lua table |
 | `git` | none | Repository URL `mcplogview plugin sync` installs the plugin from (see [Installing plugins from git](#installing-plugins-from-git)). No whitespace, must not start with `-` |
 | `ref` | remote HEAD | Branch, tag or commit to check out. Requires `git`; same character rules |
+| `subdir` | repository root | Folder of the repository that has `init.lua`, e.g. `tools/logs`. Only it is installed. Requires `git`; a relative path without `..`, `\` or `:`, and without a slash at its ends |
+| `path` | none | Folder or `.zip` file `mcplogview plugin sync` installs the plugin from (see [Installing plugins from a folder or a zip file](#installing-plugins-from-a-folder-or-a-zip-file)). Relative paths are resolved against the directory of the config file; `~/` is expanded. Not together with `git`, `ref` or `subdir` |
+| `description` | none | What the plugin does, for people. `mcplogview` ignores it; the [hub](hub.md#plugins) shows it on its pages |
 
 `ssh` block (the Go side connects with these; the plugin cannot change user or key):
 
@@ -103,12 +108,106 @@ Two top-level keys in the [config file](configuration.md):
 |-----|---------|---------|
 | `roots` | required, non-empty | Local directories the plugin may read. No empty entries; relative paths resolve against the config directory |
 
+`http` block (Go sends the requests; the plugin sees neither the token nor its file):
+
+```json
+{ "name": "orders", "allow": ["http"],
+  "http": { "baseURL": "https://api.example/v1", "tokenFile": "secrets/orders-token" } }
+```
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `baseURL` | required | The API: `http://` or `https://` and a host, optionally a port and a path. No user or password, query, fragment, or `..` |
+| `tokenFile` | none | File with the token that is sent as `Authorization: Bearer <token>` (`~/` allowed, relative paths resolve against the config directory). It is read at each request, so a new token needs no reload. White space around the token is ignored; an empty one, one over 8 KiB, or one with spaces, control characters or accents is an error. Make the file readable for yourself only (`chmod 600`) |
+| `caFile` | none | PEM file with the certificates to trust **instead of** those of the system, for an API with a certificate of your own. It is read when the plugin loads |
+
+> **With `http://` the token travels unencrypted**: everybody on the way can read and use it. Use `https://`, and
+> `http://` only where nobody else can listen, such as on the same machine.
+
 A config with an invalid `plugins` entry is rejected as a whole, with a message naming the entry, for example
-`plugins[0] (stations): ssh.allowedCIDRs must not be empty` or `duplicate plugin name: stations`.
+`plugins[0] (webservers): ssh.allowedCIDRs must not be empty` or `duplicate plugin name: webservers`.
 
 A running server applies changes to `pluginDirs` and `plugins` (and to the set of source ids, which plugin
 roots must not collide with) by reloading all plugins; other config changes leave the plugins alone. The plugin
 *files* are not watched, see [Known limitations](#known-limitations).
+
+### `plugin.json`: what a plugin needs
+
+A plugin in a folder can have a file `plugin.json` beside its `init.lua`. It says which options the plugin takes, which
+of them are required, and which capabilities it wants. The file is optional and only informs people:
+
+- The [hub](hub.md#plugins) makes a form of it, with the descriptions, examples and defaults.
+- `mcplogview plugin sync` and `plugin list` print a warning on standard error when a required option is missing from
+  `opts`, or when the file cannot be used. `serve` writes the same warning to its log once, for each plugin that is
+  switched on. Exit codes do not change.
+- **It grants nothing.** Hosts, folders, keys and tokens come from the config alone.
+- `setup` still gets exactly the `opts` of the config, without the defaults of the file, and decides itself what it
+  accepts. Check the options there, too.
+
+```json
+{
+  "description": { "en": "Logs of the web servers over ssh", "hu": "A webszerverek logjai ssh-n át" },
+  "options": {
+    "environment": {
+      "type": "string",
+      "required": true,
+      "title": "Environment",
+      "description": "Which servers to read: test or live, and the region",
+      "example": "live-eu",
+      "pattern": "^(test|live)-[a-z]+$"
+    },
+    "folder": { "type": "string", "default": "/var/log/shop" },
+    "order": { "type": "string", "enum": ["newest", "oldest"], "required": true },
+    "servers": { "type": "array", "example": ["10.0.0.5", "10.0.0.6"] }
+  },
+  "needs": {
+    "ssh": { "user": "logs", "port": 2222 },
+    "http": { "token": true, "optional": true }
+  }
+}
+```
+
+| Key | Meaning |
+|-----|---------|
+| `description` | What the plugin does, up to 500 characters. A `description` in the config comes first |
+| `options` | The keys of `opts` by name, at most 100. The form has them in this order |
+| `needs` | The capabilities that the plugin wants: `ssh`, `fs`, `http` |
+
+Each option:
+
+| Key | Meaning |
+|-----|---------|
+| `type` | Required: `string`, `integer`, `number`, `boolean`, `array` or `object` |
+| `required` | `true`: the plugin does not work without it. An empty text counts as missing. An option with a `default` is never missing |
+| `default` | What the plugin uses when the option is not set. It is only shown: `setup` has to apply it |
+| `enum` | The values to choose from, for `string`, `integer` and `number` |
+| `pattern` | A regular expression ([RE2](https://github.com/google/re2/wiki/Syntax)) that a `string` must match, up to 200 characters and without large repeats such as `{1000}`. It matches anywhere in the text unless it has `^` and `$` |
+| `title`, `description` | What people call the option, and what it is for |
+| `example` | A value that would do |
+
+`default`, `example` and the values of `enum` must be of the option's type. Each capability in `needs` is an object, `{}`
+at least. `"optional": true` means that the plugin also works without it. For `ssh` the file can suggest a `user` and a
+`port`; for `http`, `"token": true` says that the API needs a token.
+
+Texts (`description`, `title`) are plain text, or an object with `en` and `hu`; English is used where Hungarian is missing.
+Unknown keys are ignored. The file can have at most 64 KiB, may not be a link, and no object in it may have a key twice.
+**A file that breaks these rules is ignored as a whole, with a warning that has the reason; the plugin loads all the
+same.** A plugin that is a single file, `<name>.lua`, has no `plugin.json`.
+
+### Parallel instances
+
+With `"instances": 4` the plugin is loaded four times, each copy in its own Lua state, and up to four calls run
+at the same time. The default is one instance, which runs one call after the other.
+
+- **Lua variables are not shared between instances**, and any instance may serve any call. Do not keep state
+  between calls in Lua variables (caches, counters, "the last file"): put what the next `read` needs into its
+  `cursor`.
+- The file and `setup` run once per instance, one after the other, with the same `opts`; `mcp.log` output of
+  `setup` appears once per instance.
+- Every instance must register the same sources, tools (with the same schemas), skills and number of hooks per
+  event. Otherwise the plugin fails to load with `instances registered different ...`. The order does not matter.
+- `config_reload` and `shutdown` hooks run once on every instance; the `before_tool` hooks of a tool call run once,
+  all on one instance, and so do its `after_tool` hooks.
 
 ## Installing plugins from git
 
@@ -120,10 +219,12 @@ A `plugins[]` entry can name a git repository instead of relying on files you co
   "allow": ["fs"], "fs": { "roots": ["/var/log/myapp"] } }
 ```
 
-- `git`: the repository URL. The repository root is the plugin directory, so it must contain `init.lua`.
+- `git`: the repository URL. The repository root is the plugin directory, so it must contain `init.lua`,
+  unless there is a `subdir`.
 - `ref`: a branch, tag or commit to check out. Without it the remote's default branch is used. `ref`
   requires `git`.
-- Both are rejected when they start with `-`, or contain whitespace or a NUL character.
+- `subdir`: the folder of the repository that has the plugin, see [below](#a-plugin-in-a-folder-of-a-repository).
+- `git` and `ref` are rejected when they start with `-`, or contain whitespace or a NUL character.
 
 Installing uses the system `git` (it must be in `PATH`). Prompts are disabled, every git call times out after
 120 s, and only the transports `https`, `ssh`, `git` and `file` are allowed (`ext::` and the like are
@@ -135,15 +236,15 @@ mcplogview plugin list                         install state and whether each pl
 mcplogview plugin remove NAME                  delete a plugin installed by sync
 ```
 
-**`sync`** handles all plugins with a `git` URL, or only the named ones (naming a plugin without `git`, or
-one that is not in the config, is an error). Each is cloned into `<first pluginDirs entry>/<name>/` (the
+**`sync`** handles all plugins with a `git` URL or a `path`, or only the named ones (naming a plugin with neither, or
+one that is not in the config, is an error). One with `git` is cloned into `<first pluginDirs entry>/<name>/` (the
 directory is created), so `<name>/init.lua` is found as usual, and the checked-out commit is recorded in the
 lock file. Later syncs fetch but keep the locked commit; `--update` moves to the latest commit of `ref`
 (branch, tag or commit; the remote's default branch when empty) and re-locks. The lock entry is also ignored
-when `git` or `ref` changed in the config. One line per plugin tells what happened: `cloned`, `updated`,
+when `git`, `ref` or `subdir` changed in the config. One line per plugin tells what happened: `cloned`, `updated`,
 `unchanged` or `failed`. A failure of one plugin does not stop the others, but the exit code is 1.
 
-**`list`** (alias `ls`) prints a table with the columns `NAME ENABLED GIT LOCKED INSTALLED STATE LOAD`.
+**`list`** (alias `ls`) prints a table with the columns `NAME ENABLED SOURCE LOCKED INSTALLED STATE LOAD`.
 `LOAD` is the result of loading the plugin as the server would (`load OK` or `load error: ...`). The state is
 one of:
 
@@ -154,7 +255,11 @@ one of:
 | `dirty` | the clone has local changes (or git could not report its status) |
 | `mismatch` | the installed commit differs from the lock (or there is no lock entry): run `sync` |
 | `foreign` | the directory exists but is not a git clone of the configured URL; `sync` and `remove` never touch it |
-| `local` | the entry has no `git`: a plugin you manage yourself |
+| `local` | the entry has neither `git` nor `path`: a plugin you manage yourself |
+
+For plugins with a `path` the same states are explained [below](#installing-plugins-from-a-folder-or-a-zip-file).
+
+`sync` and `list` also warn about [missing options](#pluginjson-what-a-plugin-needs) on standard error.
 
 **`remove`** (alias `rm`) deletes the clone and the lock entry. It only works for plugins with a lock entry,
 refuses a directory that is not a clone of the locked URL, and does not edit the config: remove the `plugins`
@@ -173,7 +278,65 @@ is in use). It is a JSON object keyed by plugin name, with sorted keys; commit i
 }
 ```
 
-A `commit` that is not a full 40 or 64 digit hex hash is rejected.
+A `commit` that is not a full 40 or 64 digit hex hash is rejected. A plugin with a `subdir` has it here, too.
+
+### A plugin in a folder of a repository
+
+```text
+{ "name": "logs", "git": "https://gitlab.example/acme/tools.git", "ref": "v1.2.0", "subdir": "tools/logs" }
+```
+
+`sync` clones the repository for a moment and installs only this folder, which must have `init.lua`, as
+`<first pluginDirs entry>/logs/`. There is no clone in it, so:
+
+- Links in the folder are refused, and so are the other things listed for [folders and zip
+  files](#installing-plugins-from-a-folder-or-a-zip-file). The `subdir` itself cannot lead through a link either.
+- When the locked commit is installed already, `sync` does not connect to the repository.
+- `sync` refuses to replace files that were changed since it installed them (state `dirty`). `foreign` is a folder that
+  `sync` did not install, and `mismatch` also means that the block had another `subdir` or none before; the next `sync`
+  settles that.
+- `remove` deletes the folder. If the folder does not exist in the repository, or has no `init.lua`, the error names it.
+
+### Installing plugins from a folder or a zip file
+
+A plugin that is part of another repository, or that has none, can be installed from a folder or a zip file:
+
+```text
+{ "name": "shop", "path": "~/src/shop/logs-plugin" }
+{ "name": "orders", "path": "downloads/orders.zip" }
+```
+
+`init.lua` is at the top, or in the only folder there, as in the zip files that git servers offer for download. git can
+make a zip file of a part of a repository; `-o` names the file, `HEAD:` the folder:
+
+```bash
+git archive --format=zip -o shop.zip HEAD:path/to/plugin
+```
+
+`sync` copies the files to `<first pluginDirs entry>/<name>/` and records the path and a SHA-256 digest of the files in
+the lock file. git is not needed. The digest is over the names and contents of the files as they are installed, so a
+folder and a zip file with the same files have the same one:
+
+```text
+{
+  "shop": {
+    "path": "~/src/shop/logs-plugin",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+}
+```
+
+- Later syncs install only files with the locked digest. When `path` has other files, `sync` keeps the installed ones and
+  says so, or fails when the locked ones are not installed; `sync --update` takes the new ones and re-locks. The lock
+  entry is also ignored when `path` changed in the config.
+- The new files are complete and checked before they take the place of the old ones.
+- `list` shows `missing`, `ok`, `mismatch`, `dirty` (the installed files were changed) or `foreign` (`sync` has not put
+  the folder there; `sync` and `remove` never touch it).
+- `.git`, `__MACOSX`, `.DS_Store` and `._*` are left out.
+- Refused are links and other special files, encrypted entries, names that lead out of the folder or do not work on every
+  system (`..`, `\`, `:`, `?`, `NUL`, a dot or space at the end), names that differ only in upper and lower case or in how an
+  accent is encoded, and more than 2000 files, 32 MiB of files or
+  a zip file above 32 MiB.
 
 > **Security:** a plugin is code that runs with your user's rights, limited only by the
 > [sandbox and capabilities](#security-model) you grant. `sync` runs no plugin code, but you load it afterwards.
@@ -232,9 +395,10 @@ Rules:
 | `test.write(path, contents)` | create or overwrite a file (parents are created) |
 | `test.append(path, contents)` | append to a file, creating it if needed |
 | `test.remove(path)` | delete a file (an error if it is missing) |
-| `test.load(cfg)` | load the plugin under test in a fresh host and return a handle `h`. `cfg` is a `plugins[]` entry as a table (`allow`, `fs`, `ssh`, `opts`, ...; `name` defaults to the directory name); an unknown key or an invalid entry is an error |
+| `test.load(cfg)` | load the plugin under test in a fresh host and return a handle `h`. `cfg` is a `plugins[]` entry as a table (`allow`, `fs`, `ssh`, `http`, `opts`, ...; `name` defaults to the directory name); an unknown key or an invalid entry is an error |
 | `test.stub_exec(script, output)` | make `mcp.ssh.exec` return `output` for exactly this script instead of running it |
-| `test.ssh_down(host)` | make SSH calls to `host` fail like an unreachable station |
+| `test.ssh_down(host)` | make SSH calls to `host` fail like an unreachable server |
+| `test.http(fn)` | let `fn(path, query)` answer the requests of `mcp.http`, see below |
 | `test.exec_log()` | the scripts executed so far (list of strings) |
 | `test.eq(a, b [, msg])` | deep equality (tables by content) |
 | `test.ok(v [, msg])` | `v` is truthy |
@@ -265,10 +429,30 @@ be passed this way; use the `cursor` string of the previous read.
 
 **SSH.** Plugins with `ssh` access run against a local backend: `mcp.ssh.exec` runs the script with `sh -c`
 on your machine (the host is ignored; the working directory is a temporary one), so **a POSIX `sh` is
-needed** and scripts must not depend on the real station. `mcp.ssh.tail` reads a local file. Use
+needed** and scripts must not depend on the real server. `mcp.ssh.tail` reads a local file by
+the same rules as the real one: a last line without its newline stays unread. Use
 `test.stub_exec` to return fixed output (matched on the exact script text), `test.exec_log()` to check what ran,
-and `test.ssh_down("host")` to see how the plugin handles an unreachable station (the error text lacks the
+and `test.ssh_down("host")` to see how the plugin handles an unreachable server (the error text lacks the
 host name; the core adds it).
+
+**HTTP.** A test never contacts an API and reads no token. `test.http(fn)` sets what answers the requests of all
+plugins loaded in the case; without it, `mcp.http.get` raises an error.
+
+```lua
+test.case("lists the environments", function()
+  test.http(function(path, query)
+    if path == "/projects/shop/envs" then return { body = '["prod"]' } end
+    return { status = 404, body = "" }
+  end)
+  local h = test.load { allow = { "http" }, http = { baseURL = "https://api.example" } }
+  test.eq(h:tool("envs", { project = "shop" }), { "prod" })
+end)
+```
+
+`path` is the path as the plugin gave it, not encoded; one given as an array is joined with `/`, and a `/` inside a
+segment is shown as `%2F`. `query` is a table of strings. The function returns `status` (default 200), `body` (default
+empty) and `type` (default `application/json`); an error it raises is one of the network for the plugin. The checks of
+the path, the query and the size are the real ones.
 
 ## How plugin sources appear to agents
 
@@ -276,11 +460,11 @@ Plugin sources are listed by `list_logs` next to the configured sources, always 
 An agent descends with the `parent` argument:
 
 ```text
-list_logs                          -> ..., {"id": "stations", "label": "Stations", "expandable": true, "plugin": "stations"}
-list_logs parent=stations          -> the plugin's first level
-list_logs parent=stations/45       -> next level, ids are the parent id + "/" + child name
-list_logs parent=stations/45/network
-                                   -> {"id": "stations/45/network/network", "leaf": true, ...}
+list_logs                               -> ..., {"id": "webservers", "label": "Web servers", "expandable": true, "plugin": "webservers"}
+list_logs parent=webservers             -> the plugin's first level
+list_logs parent=webservers/web1        -> next level, ids are the parent id + "/" + child name
+list_logs parent=webservers/web1/shop
+                                        -> {"id": "webservers/web1/shop/access", "leaf": true, ...}
 ```
 
 - A child id is its parent id and the child's `name` joined with `/`. The first segment is the plugin's
@@ -296,7 +480,7 @@ list_logs parent=stations/45/network
 - Plugin tools show up next to the four built-in ones in the tool list.
 - **Plugin origin is marked.** `list_logs` entries of plugin sources (roots and children) and the
   `read_log_chunk` / `follow_log` results of plugin sources carry `"plugin": "<plugin name>"`, e.g.
-  `{"id": "stations", ..., "expandable": true, "plugin": "stations"}`; configured sources never have this field, so
+  `{"id": "webservers", ..., "expandable": true, "plugin": "webservers"}`; configured sources never have this field, so
   their output is unchanged. Results of plugin-registered *tools* are not marked (the plugin shapes them
   freely).
 
@@ -387,10 +571,10 @@ end)
 
 | Event | Argument | Effect |
 |-------|----------|--------|
-| `config_reload` | `{sources = n}`: the number of enabled configured sources plus plugin roots | Fired on a plugin's instance after a *later* plugin reload (not for the first load) |
+| `config_reload` | `{sources = n}`: the number of enabled configured sources plus plugin roots | Fired on every instance of a plugin after a *later* plugin reload (not for the first load) |
 | `before_tool` | `{tool = "read_log_chunk", args = "sourceId=app maxLines=100"}` | Return `false` (exactly `false`) to deny the call; an optional second return value is the reason |
 | `after_tool` | same, plus `error = "..."` when the call failed | Informational; the return value is ignored. Runs in the background after the response was sent, also when the request was cancelled |
-| `shutdown` | none | Fired once when the server stops, before plugins are unloaded |
+| `shutdown` | none | Fired once on every instance when the server stops, before plugins are unloaded |
 
 - `args` is the same short, log-style summary the server writes to its own log (not the raw JSON arguments). For plugin tools it is only `plugin=<name>`; the tool's own arguments are not passed to hooks.
 - `before_tool` and `after_tool` fire for the built-in tools and for plugin tools.
@@ -404,17 +588,17 @@ end)
 **`before_tool` is advisory, not an access-control boundary.** Use it for conveniences (switching a tool off,
 steering agents, counting calls), never to keep data secret:
 
-- It fails open on a hook error, on the 5 second timeout, *and when the plugin is busy*: hooks run through
-  the same per-plugin call slot as the plugin's own tools, `children` and `read` calls, so while a slow call
-  of that plugin runs, the hook waits up to 5 seconds and then the tool call goes ahead without it.
+- It fails open on a hook error, on the 5 second timeout, *and when the plugin is busy*: hooks run on the same
+  [instances](#parallel-instances) as the plugin's own tools, `children` and `read` calls, so while slow calls
+  occupy all of them, the hook waits up to 5 seconds and then the tool call goes ahead without it.
 - A rule keyed on the `sourceId=` text of `args` is easy to sidestep: the same log can be reached under other
-  ids (a plugin that matches path segments loosely, for example, reads the same log under `stations/45/net/net`
-  as under `stations/45/network/network`).
+  ids (a plugin that matches path segments loosely, for example, reads the same log under `webservers/web1/shop/acc`
+  as under `webservers/web1/shop/access`).
 - To keep a log away from agents, do not configure it (or do not let a plugin expose it).
 
-While a plugin is busy, **every** tool call (on any source) can wait up to 5 seconds behind that plugin's
-`before_tool` hooks; `after_tool` hooks run in the background and do not delay the response, but they occupy
-the plugin's call slot like any other call.
+While all instances of a plugin are busy, **every** tool call (on any source) can wait up to 5 seconds behind
+that plugin's `before_tool` hooks; `after_tool` hooks run in the background and do not delay the response, but
+they occupy an instance like any other call.
 
 ### `mcp.ssh`
 
@@ -443,7 +627,7 @@ local r = s:tail("/var/log/app.log", 0, 100)       -- read lines from a remote f
   of your command are data.
 - A call is bounded by the plugin's `timeoutSeconds`, and one ssh call by 60 seconds. Connecting takes at most
   **10 seconds** (`ConnectTimeout`), and ssh keepalives (`ServerAliveInterval=5`, `ServerAliveCountMax=2`)
-  notice a station that went down behind an open shared connection in about 10 seconds, instead of the call
+  notice a server that went down behind an open shared connection in about 10 seconds, instead of the call
   hanging until the 60 second limit.
 - **Connection sharing.** Calls to the same host reuse one ssh connection (`ControlMaster`, kept for 60
   seconds), so a plugin that makes several calls per request does not pay for a handshake each time.
@@ -464,11 +648,43 @@ local f = mcp.fs.read("/var/log/myapp/app.log", 0, 65536)  -- f.data (string), f
 - `mcp.fs.read(path, offset, max_bytes)` reads from byte `offset` (default 0) at most `max_bytes` (default
   and maximum 1 MiB; between 1 and 1048576). `size` is the file's total size. Only regular files are read
   (FIFOs and devices are refused).
+- The folders from the root down to the file are opened one by one, so that nobody can swap one for a link meanwhile.
+  Where the user mcplogview runs as may only enter a folder, not read it (mode `0711`), the file is opened by its
+  resolved path instead, without that protection. In the hub every one of these folders must be readable.
 - **Containment.** The path must be absolute. It is cleaned, symlinks are resolved, and the result must lie
   inside (or be) one of the roots, which are resolved the same way. A path outside the roots (including
   through `..` or a symlink pointing out) is refused with `path outside the allowed roots`, and the error does
   not reveal whether it exists. Symlinked directories in a listing are marked `dir = true` only if their
   target is inside a root.
+
+### `mcp.http`
+
+Available only with `"allow": ["http"]`. Read-only access to the API under the configured `baseURL`.
+
+```lua
+local r = mcp.http.get("/projects/a b/envs", { tail = 200, grep = "x" })
+-- r.status (number), r.body (string), r.type (the Content-Type, "" without one)
+if r.status ~= 200 then error("the API answered " .. r.status) end
+local envs = mcp.json.decode(r.body)
+
+mcp.http.get({ "projects", name, "envs" })   -- the segments one by one: name may contain a slash
+```
+
+- **Only GET.** There is no other method, and a plugin cannot set headers.
+- **Path.** It is a plain path below `baseURL`. Go encodes it, so do not encode it yourself: `%41` is sent as `%2541`.
+  It must start with `/` and must not contain `?`, `#`, `\`, control characters, empty segments or a segment `.` or
+  `..`, not even percent-encoded. It must be valid UTF-8, with at most five layers of percent-encoding. Pass an **array
+  of segments** when a name comes from somewhere else: every text or number in it is one segment, in which `/`, `?` and
+  `#` are encoded. The other rules apply to it as well.
+- **Query.** A table of names with strings, numbers or booleans, which Go encodes. Path and query together have at most
+  8 KiB.
+- **Every status is a result**, also 404 and 500. **Redirects are not followed**: a 3xx comes back as its status, without
+  its target. Only a request without an answer raises an error.
+- **Limits.** A body has at most **4 MiB** after decompression; more is an error, never a silent cut. A request takes at
+  most 60 seconds, connecting 10, and it ends with the plugin's call.
+- An answer that repeats the token is withheld with an error, so that the plugin does not see it.
+- Proxies from the environment (`HTTPS_PROXY`) are not used, and cookies are not kept. All instances of the plugin share
+  their connections, which are closed when it is unloaded.
 
 ### Helpers
 
@@ -575,20 +791,17 @@ return {
 
 ### Real-world example: an ssh log-tree plugin
 
-A larger plugin, kept in its own repository and installed with `plugin sync`, can expose the daily log files
-of many small machines in one subnet:
+A larger plugin, kept in its own repository and installed with `plugin sync`, can expose the logs of all web servers of a
+shop:
 
-- **Tree.** `stations/<last octet>/<dir>[/<subdir>]/<family>`: the agent types the machine's last octet, then
-  browses the directories the machine's own `ls -1p` lists. A *family* is a stream of daily files
-  `<family>.log.<YYYY-MM-DD>`.
-- **Loose names.** Each segment is matched against the listed names (exact, then case-insensitive, then the
-  single substring match); ambiguous or unknown names fail with the candidates.
-- **Reads.** Without a cursor, a read returns the last `maxLines` lines of the newest file (like `tail`); with a
-  cursor (`{file, offset}`) it continues forward and rolls over to the next day.
-- **A search tool** greps a directory over a date window (`days`, `from`/`to`, `context`, `max_matches`), with
-  every value quoted by `mcp.str.quote`.
-- **Tests** run against fixture trees with `test.fixture`, `test.stub_exec("date +%F", ...)` for the remote
-  clock and `test.ssh_down` for an unreachable machine.
+- **Tree.** `webservers/<server>/<site>/<log>`: the first level is the list of servers from the options, the next ones
+  are what `ls -1p` on the server lists.
+- **Short names.** A part of a name is enough where only one entry matches; otherwise the error lists the candidates.
+- **Reads.** Without a cursor, a read returns the last `maxLines` lines (like `tail`); with one it continues from there,
+  also after the log was rotated.
+- **A search tool** greps the logs of a site on all servers, with every value quoted by `mcp.str.quote`.
+- **Tests** run against fixture trees with `test.fixture`, with `test.stub_exec` for fixed output and `test.ssh_down`
+  for an unreachable server.
 
 Every read re-lists the remote directories, so a `follow_log` poll costs several ssh round-trips: such
 plugins should tell agents (in their skill) to use `pollIntervalMs` 1000.
@@ -600,15 +813,18 @@ plugins should tell agents (in their skill) to use `pollIntervalMs` 1000.
   [HTTP mode](http-mode.md) there is no way to upload or enable a plugin remotely, and agents cannot change
   the plugin configuration.
 - **The Go side enforces the limits**, not the plugin: which hosts an ssh plugin may reach (IPv4 in the
-  allowed CIDRs), as which user and key, the size of commands and output, the roots and containment of file
-  access, the number of entries and bytes of a listing or read, and the timeouts.
+  allowed CIDRs), as which user and key, the size of commands and output, which API a plugin may read and with
+  which token, the roots and containment of file access, the number of entries and bytes of a listing or read,
+  and the timeouts.
 - **Sandbox.** A plugin gets only the Lua `base`, `table`, `string` and `math` libraries. There is no `io`,
   `os`, `package` or `debug`, and these globals are removed: `dofile`, `loadfile`, `load`, `loadstring`,
   `require`, `module`, `print`, `getfenv`, `setfenv`, `newproxy`, `_printregs`. `string.dump` is removed; `string.rep` is
-  capped at 16 MiB and `string.format` widths and precisions at 10000. Each plugin has its own Lua state.
+  capped at 16 MiB and `string.format` widths and precisions at 10000. Each plugin instance has its own Lua state.
 - **Shell safety is the plugin's job.** Values put into `s:exec` commands must go through `mcp.str.quote`.
   A good pattern: only names read from the remote host itself (by `ls`) and strictly validated numbers and
   dates reach a command; user text is only matched against those names in Lua.
+- **The API's token stays in Go.** An `http` plugin can read everything below `baseURL` that the token may read, so make
+  a token that can only read, and only what is needed. What the plugin passes on reaches the agents.
 - **Failures are isolated.** A plugin that fails to load, errors, or times out affects only itself; other
   plugins and the built-in sources keep working.
 - **`before_tool` hooks are advisory.** They fail open (on errors, timeouts and a busy plugin) and can be
@@ -616,13 +832,15 @@ plugins should tell agents (in their skill) to use `pollIntervalMs` 1000.
 
 ## Known limitations
 
-- **Calls into one plugin are serialized.** One slow ssh call delays other calls to the same plugin (they wait
-  up to the plugin's timeout, or until their own request is cancelled). An unreachable station fails after the
-  10 s connect timeout; a station that dies during a call on a shared connection is noticed in about 10 s
-  through ssh keepalives; any single ssh call ends after 60 s at the latest.
+- **Calls into one plugin instance are serialized**, and by default a plugin has one instance: a slow ssh call
+  then delays other calls to the same plugin (they wait up to the plugin's timeout, or until their own request
+  is cancelled). [`instances`](#parallel-instances) lets that many calls run at once; more calls wait the same
+  way. An unreachable server fails after the 10 s connect timeout; a server that dies during a call on a
+  shared connection is noticed in about 10 s through ssh keepalives; any single ssh call ends after 60 s at the
+  latest.
 - **Plugins load at startup, synchronously.** Loading a plugin file and running its `setup` happen before the
   server answers the MCP `initialize` request, so a slow `setup` delays startup (by up to the plugin's
-  `timeoutSeconds`). Keep `setup` to registrations; do not contact remote hosts there.
+  `timeoutSeconds`, for each instance). Keep `setup` to registrations; do not contact remote hosts there.
 - **The Lua timeout only interrupts pure-Lua loops.** Work done inside Go functions is not interrupted:
   string doubling (`s = s .. s`) or pathological patterns in `string.find` / `string.gsub` are *not* defended
   against. Plugins are trusted admin code.
@@ -635,11 +853,11 @@ plugins should tell agents (in their skill) to use `pollIntervalMs` 1000.
 - **Cursors from another source are rejected** for plugin sources (a plugin source needs a cursor it issued
   itself).
 - **`before_tool` cannot enforce a policy.** It fails open on a hook error, on its 5 second timeout and when
-  its plugin is busy with another call, and rules keyed on `sourceId` strings can be bypassed through fuzzy
+  all instances of its plugin are busy, and rules keyed on `sourceId` strings can be bypassed through fuzzy
   or alternative ids (see [`mcp.on`](#mcpon)).
 - **Hooks and reloads can wait.** A hanging hook costs up to 5 seconds per hook, and tool calls wait for the
-  `before_tool` hooks: while a plugin with `before_tool` hooks is busy, every tool call (any source) can wait
-  up to 5 seconds. `after_tool` hooks run in the background. `config_reload` and `shutdown` hooks run while
+  `before_tool` hooks: while all instances of a plugin with `before_tool` hooks are busy, every tool call (any
+  source) can wait up to 5 seconds. `after_tool` hooks run in the background. `config_reload` and `shutdown` hooks run while
   the reload lock is held, so a hanging hook delays a reload (or shutdown) by up to 5 seconds per hook.
 
 ## Debugging
@@ -653,6 +871,9 @@ the source `mcplogview-self`; see [Troubleshooting](troubleshooting.md)):
 - `plugin <name>: <event> hook ignored: ...`: a hook failed or timed out and the call went ahead.
 - `tool=<name> denied by plugin <plugin> ...` for denied calls, and the output of `mcp.log.info` /
   `mcp.log.error`.
+
+In the [hub](hub.md#plugins) a system administrator reads these on the page of the plugin, and can try the plugin there
+before it is switched on. The hub's own log does not have the texts of plugins.
 
 The load status is not yet shown by any command; look in the self-log. Enabling `logging.debug` is not needed
 for these messages.

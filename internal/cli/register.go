@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/skromesch/mcplogview-go/internal/config"
@@ -17,7 +16,7 @@ import (
 // registration describes how an agent connects to this server.
 type registration struct {
 	bin        string           // path of the mcplogview binary (stdio)
-	configPath string           // explicit --config for stdio, may be empty
+	configPath string           // explicit --config, may be empty
 	transport  config.Transport // effective transport settings
 	token      string           // effective auth token, may be empty
 }
@@ -39,7 +38,7 @@ func (r registration) url() string {
 			host = "<this-machine>"
 		}
 	}
-	return fmt.Sprintf("%s://%s%s", scheme, net.JoinHostPort(host, strconv.Itoa(r.transport.Port)), r.transport.Path)
+	return fmt.Sprintf("%s://%s%s", scheme, config.Transport{Host: host, Port: r.transport.Port}.Addr(), r.transport.Path)
 }
 
 // claudeArgs are the arguments for `claude mcp add`.
@@ -72,7 +71,11 @@ func shellJoin(args []string) string {
 // print writes human-readable registration instructions.
 func (r registration) print(w io.Writer) {
 	if r.isHTTP() {
-		fmt.Fprintf(w, "This server runs over HTTP: start it once (e.g. in tmux or as a service) with\n\n  mcplogview serve\n\n")
+		serve := []string{"mcplogview", "serve"}
+		if r.configPath != "" {
+			serve = append(serve, "--config", r.configPath)
+		}
+		fmt.Fprintf(w, "This server runs over HTTP: start it once (e.g. in tmux or as a service) with\n\n  %s\n\n", shellJoin(serve))
 		fmt.Fprintf(w, "Claude Code:\n\n  claude %s\n\n", shellJoin(r.claudeArgs()[0:]))
 		fmt.Fprintf(w, "Other MCP clients (the exact JSON shape differs per client):\n\n")
 		fmt.Fprintf(w, "  \"mcplogview\": { \"type\": \"http\", \"url\": %q", r.url())
@@ -106,9 +109,8 @@ func (r registration) print(w io.Writer) {
 	}
 }
 
-// currentRegistration reads the effective config (and env token) to describe
-// how agents should connect.
-func currentRegistration(configPath string) (registration, error) {
+// newRegistration describes a server with these settings; configPath may be empty.
+func newRegistration(t config.Transport, configPath string) registration {
 	bin, err := os.Executable()
 	if err != nil {
 		bin = "mcplogview"
@@ -116,20 +118,22 @@ func currentRegistration(configPath string) (registration, error) {
 	if resolved, err := filepath.EvalSymlinks(bin); err == nil {
 		bin = resolved
 	}
+	reg := registration{bin: bin, transport: t, token: config.ResolveToken(t.AuthToken, os.Getenv)}
+	if configPath != "" {
+		reg.configPath = absPath(configPath)
+	}
+	return reg
+}
+
+// currentRegistration reads the effective config (and env token) to describe
+// how agents should connect.
+func currentRegistration(configPath string) (registration, error) {
 	cwd, _ := os.Getwd()
 	cfg, _, _, err := config.LoadEffective(configPath, os.Getenv, cwd)
 	if err != nil {
 		return registration{}, err
 	}
-	reg := registration{
-		bin:       bin,
-		transport: cfg.Transport,
-		token:     config.ResolveToken(cfg.Transport.AuthToken, os.Getenv),
-	}
-	if configPath != "" {
-		reg.configPath = absPath(configPath)
-	}
-	return reg, nil
+	return newRegistration(cfg.Transport, configPath), nil
 }
 
 func runRegister(args []string, stdout, stderr io.Writer) int {

@@ -1,0 +1,13 @@
+{{define "content"}}<h1>[[Sign in||Belépés]]</h1>
+{{with .Data}}{{if .Message}}<p class="notice bad" role="alert">{{.Message}}</p>{{end}}
+{{if .Providers}}<div class="choices" role="group" aria-label="[[Sign in with a company account||Belépés céges fiókkal]]">{{range .Providers}}<a class="button" href="{{.URL}}">{{with .Logo}}<img src="{{asset .}}" alt="" width="20" height="20">{{end}}{{.Label}}</a>
+{{end}}</div>{{end}}{{if .Local}}<form method="post" action="/login" class="fields">
+{{if .Providers}}<h2>[[Local administrator||Helyi admin]]</h2>{{end}}
+<input type="hidden" name="csrf" value="{{.FormCSRF}}">
+<input type="hidden" name="next" value="{{.Next}}">
+<div class="field"><label for="user">[[User name||Felhasználónév]]</label>
+<input id="user" name="user" autocomplete="username" autocapitalize="none" required></div>
+<div class="field"><label for="password">[[Password||Jelszó]]</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required></div>
+<div class="actions"><button type="submit" class="primary">[[Sign in||Belépés]]</button></div>
+</form>{{end}}{{end}}{{end}}

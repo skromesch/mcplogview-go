@@ -83,7 +83,16 @@ func (c *sshCap) checkHost(host string) error {
 			}
 		}
 	}
+	if c.cfg.HideRange {
+		return fmt.Errorf("mcp.ssh: host %q not allowed: it is outside what this plugin may reach (IPv4 addresses only, no names); a system administrator can change that", host)
+	}
 	return fmt.Errorf("mcp.ssh: host %q not allowed (want an IPv4 address in %s)", host, strings.Join(c.cfg.AllowedCIDRs, ", "))
+}
+
+// SSHHostAllowed reports whether a plugin with this configuration may connect to
+// host, as mcp.ssh decides it.
+func SSHHostAllowed(cfg config.PluginSSH, host string) bool {
+	return newSSHCap("", cfg, nil).checkHost(host) == nil
 }
 
 // source is what the backend connects with: the configured user and key.
@@ -96,6 +105,7 @@ func (c *sshCap) source(host, path string) config.Source {
 		Type: config.SourceSSH, ID: c.sourceID, Label: c.sourceID, Path: path,
 		Host: host, User: c.cfg.User, IdentityFile: c.cfg.IdentityFile, Port: port,
 		StrictHostKeyChecking: c.cfg.StrictHostKeyChecking, Multiplex: true,
+		Isolated: c.cfg.Isolated, KnownHostsFile: c.cfg.KnownHostsFile, MuxDir: c.cfg.MuxDir,
 	}
 }
 

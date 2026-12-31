@@ -1,0 +1,51 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="[[en||hu]]">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} – mcplogview hub</title>
+<link rel="stylesheet" href="{{asset "tokens.css"}}">
+<link rel="stylesheet" href="{{asset "components.css"}}">
+<link rel="stylesheet" href="{{asset "app.css"}}">
+<script src="{{asset "app.js"}}" defer></script>
+</head>
+<body>
+<a class="skip" href="#detail">[[Skip to content||Ugrás a tartalomra]]</a>
+<div class="app{{if not .User.ID}} alone{{end}}">
+<header class="rail">
+<a class="brand" href="/">mcplogview hub</a>
+{{if .User.ID}}<details class="rail-menu"><summary>[[Menu||Menü]]</summary></details>
+{{block "here" .}}{{end}}
+<div class="rail-body">
+<nav aria-label="[[Main menu||Fő menü]]">
+<a href="/"{{if or (eq .Section "") (eq .Section "projects") (eq .Section "groups")}} class="on" aria-current="page"{{end}}>[[Projects||Projektek]]</a>
+<a href="/tokens"{{if eq .Section "tokens"}} class="on" aria-current="page"{{end}}>[[Tokens||Tokenek]]</a>
+{{if .User.SysAdmin}}<a href="/users"{{if eq .Section "users"}} class="on" aria-current="page"{{end}}>[[Users||Felhasználók]]</a>
+<a href="/audit"{{if eq .Section "audit"}} class="on" aria-current="page"{{end}}>[[Audit log||Napló]]</a>
+<a href="/admin"{{if eq .Section "admin"}} class="on" aria-current="page"{{end}}>[[System||Rendszer]]</a>
+{{end}}</nav>
+{{block "project" .}}{{end}}
+<div class="rail-user">
+<span>{{.User.Name}}</span>
+{{template "languages" .}}
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">[[Sign out||Kilépés]]</button></form>
+<span class="version">[[Version:||Verzió:]] {{version}}</span>
+</div>
+</div>{{end}}
+</header>
+<main class="{{block "kind" .}}page{{end}}">
+{{if or .Done .Problem}}<div class="notices">
+{{if .Done}}<p class="notice {{.DoneClass}}" role="status">{{.Done}}</p>{{end}}
+{{if .Problem}}<p class="notice bad" role="alert">{{.Problem}}</p>{{end}}
+</div>{{end}}
+{{block "list" .}}{{end}}
+<div class="detail" id="detail" tabindex="-1">
+{{block "where" .}}{{end}}
+{{template "content" .}}
+</div>
+</main>
+{{if not .User.ID}}<div class="foot">{{template "languages" .}}<p class="version">[[Version:||Verzió:]] {{version}}</p></div>
+{{end}}</div>
+</body>
+</html>
+{{end}}

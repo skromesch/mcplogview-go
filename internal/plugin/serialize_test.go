@@ -49,8 +49,8 @@ func (b *slowBackend) Exec(ctx context.Context, src config.Source, script string
 	return b.localBackend.Exec(ctx, src, script)
 }
 
-// hostsPlugin lists children of hosts/<octet> by running a command on
-// 127.0.0.<octet>.
+// hostsPlugin lists children of hosts/<number> by running a command on
+// 127.0.0.<number>.
 const hostsPlugin = `return { api_version = 1, setup = function()
   mcp.source.register{ id = "hosts", label = "Hosts",
     children = function(path)

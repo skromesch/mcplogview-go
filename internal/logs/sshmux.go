@@ -22,7 +22,7 @@ func muxDir() string {
 		if runtime.GOOS == "windows" {
 			return
 		}
-		muxDirPath = prepareMuxDir(defaultMuxDir())
+		muxDirPath = PrepareMuxDir(defaultMuxDir())
 	})
 	return muxDirPath
 }

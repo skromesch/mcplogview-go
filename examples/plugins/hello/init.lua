@@ -4,6 +4,8 @@
 --
 --   { "name": "hello", "allow": ["fs"], "fs": { "roots": ["/var/log/myapp"] },
 --     "opts": { "dir": "/var/log/myapp" } }
+--
+-- plugin.json beside this file says the same to the hub, which makes a form of it.
 
 local NAME = "^[%w%._%-]+$"
 local dir

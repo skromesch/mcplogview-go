@@ -1,0 +1,57 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "where"}}{{template "project-where" .Data.Head}}{{end}}
+{{define "kind"}}{{template "split" .Data.List}}{{end}}
+{{define "list"}}{{template "list-column" .Data.List}}{{end}}
+{{define "content"}}{{$f := .Data.Form}}<div class="head"><div><h1>{{.Data.Title}}</h1>{{if .Data.Edit}}
+<p class="muted">{{.Data.Old}}</p>{{end}}</div></div>
+<form method="post" action="{{.Data.Action}}" class="fields kinds">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="digest" value="{{.Data.Digest}}">
+{{template "stay" .Data.List}}
+{{if .Data.Edit}}<input type="hidden" name="old" value="{{.Data.Old}}">
+<input type="hidden" name="n" value="{{.Data.N}}">{{end}}
+<div class="field"><label for="type">[[Type||Típus]]</label>
+<select id="type" name="type">
+<option value="ssh"{{if eq $f.Type "ssh"}} selected{{end}}>[[file on a server, over SSH||fájl egy szerveren, SSH-n át]]</option>
+<option value="docker"{{if eq $f.Type "docker"}} selected{{end}}>[[Docker container||Docker-konténer]]</option>
+<option value="local"{{if eq $f.Type "local"}} selected{{end}}>[[file on the hub's server||fájl a hub szerverén]]</option>
+{{if and (ne $f.Type "ssh") (ne $f.Type "docker") (ne $f.Type "local")}}<option value="{{$f.Type}}" selected>[[unknown:||ismeretlen:]] {{$f.Type}}</option>{{end}}
+</select></div>
+<div class="field"><label for="id">[[ID||Azonosító]]</label>
+<input id="id" name="id" value="{{$f.ID}}" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="id-hint">
+<p class="hint" id="id-hint">[[MCP clients ask for the log by this name, for example shop-web.||Ezen a néven kérik a logot az MCP-kliensek, például shop-web.]]</p></div>
+<div class="field"><label for="label">[[Label||Megnevezés]]</label>
+<input id="label" name="label" value="{{$f.Label}}" required autocomplete="off"></div>
+<div class="field-row not-local">
+<div class="field"><label for="host">[[Host||Hoszt]]</label>
+<input id="host" name="host" value="{{$f.Host}}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="host-hint"></div>
+<div class="field"><label for="port">Port</label>
+<input id="port" name="port" value="{{$f.Port}}" inputmode="numeric" autocomplete="off" placeholder="22"></div>
+<p class="hint not-ssh" id="host-hint">[[If left empty, this is a container on the hub's server; then leave the user, the port and the key empty too.||Ha üresen hagyod, a hub szerverén futó konténerről van szó; akkor a felhasználó, a port és a kulcs is maradjon üres.]]</p>
+</div>
+<div class="field not-local"><label for="user">[[User||Felhasználó]]</label>
+<input id="user" name="user" value="{{$f.User}}" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+<div class="field not-local"><label for="identityFile">[[SSH key||SSH kulcs]]</label>
+<select id="identityFile" name="identityFile" aria-describedby="key-hint">
+{{range .Data.Keys}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Text}}</option>
+{{end}}</select>
+<p class="hint" id="key-hint">[[You can choose from the keys of the project. Add a new one on the page||A projekt kulcsai közül választhatsz. Újat az]] <a href="/projects/{{.Data.Head.Project.ID}}/keys">[[SSH keys||SSH kulcsok]]</a>[[.|| oldalon vehetsz fel.]]</p></div>
+<div class="field not-docker"><label for="path">[[File||Fájl]]</label>
+<input id="path" name="path" class="mono" value="{{$f.Path}}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="path-hint">
+<p class="hint" id="path-hint">[[Full path.||Teljes útvonal.]]<span class="not-ssh"> {{if .Data.Roots}}[[Allowed folders:||Engedélyezett mappák:]] {{range $i, $r := .Data.Roots}}{{if $i}}, {{end}}<code>{{$r}}</code>{{end}}{{else}}[[No local folder is allowed for this project; a system administrator can allow one.||Ehhez a projekthez nincs helyi mappa engedélyezve; egy rendszeradmin tud engedélyezni.]]{{end}}</span></p>
+<div class="browse" data-browse="/projects/{{.Data.Head.Project.ID}}/sources/browse" data-into="path" hidden><button type="button" class="small">[[Browse||Tallózás]]</button>
+<div data-list tabindex="-1" role="region" aria-label="[[Contents of the folder||Mappa tartalma]]" aria-live="polite"></div></div></div>
+<div class="field not-local not-ssh"><label for="container">[[Container name||Konténer neve]]</label>
+<input id="container" name="container" value="{{$f.Container}}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="container-hint">
+<p class="hint" id="container-hint">[[Containers allowed on the hub's server:||A hub szerverén engedélyezett konténerek:]] {{range $i, $c := .Data.Containers}}{{if $i}}, {{end}}<code>{{$c}}</code>{{else}}[[none||nincs ilyen]]{{end}}.</p></div>
+<div class="field"><label for="description">[[Description||Leírás]]</label>
+<textarea id="description" name="description" rows="2" aria-describedby="description-hint">
+{{$f.Description}}</textarea>
+<p class="hint" id="description-hint">[[Readers and MCP clients see it, so do not write a secret into it.||Az olvasók és az MCP-kliensek látják, ne írj bele titkot.]]</p></div>
+<div class="field"><label for="hint">[[Hint for the analysis||Tipp az elemzéshez]]</label>
+<textarea id="hint" name="hint" rows="2" aria-describedby="hint-hint">
+{{$f.Hint}}</textarea>
+<p class="hint" id="hint-hint">[[MCP clients get it, for example what is worth filtering for.||Az MCP-kliensek kapják meg, például hogy mire érdemes szűrni.]]</p></div>
+<div class="actions"><button type="submit" class="primary">[[Save||Mentés]]</button> <a class="button" href="{{.Data.Cancel}}">[[Cancel||Mégse]]</a></div>
+</form>{{end}}

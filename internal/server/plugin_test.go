@@ -14,6 +14,7 @@ import (
 
 	"github.com/skromesch/mcplogview-go/internal/config"
 	"github.com/skromesch/mcplogview-go/internal/logs"
+	"github.com/skromesch/mcplogview-go/internal/plugin"
 	"github.com/skromesch/mcplogview-go/internal/serverlog"
 )
 
@@ -410,5 +411,24 @@ func TestPluginOriginMarked(t *testing.T) {
 		if isErr || strings.Contains(text, "plugin") {
 			t.Fatalf("%s configured result marked: %s", tool, text)
 		}
+	}
+}
+
+// NewRuntimeWith passes the plugin options on and still sets the logger and
+// the reserved tool names itself.
+func TestNewRuntimeWithPluginOptions(t *testing.T) {
+	cfg := pluginCfg(t, `mcp.on("shutdown", function() mcp.log.info("bye") end)`)
+	log := &lockedLogger{}
+	rt := NewRuntimeWith(cfg, log, plugin.Options{DefaultInstances: 3})
+	rt.Close()
+	if n := log.count("bye"); n != 3 {
+		t.Fatalf("shutdown ran on %d instances, want 3", n)
+	}
+
+	cfg = pluginCfg(t, `mcp.tool.register{ name = "list_logs", handler = function() end }`)
+	rt = NewRuntimeWith(cfg, serverlog.Noop(), plugin.Options{})
+	defer rt.Close()
+	if st := rt.Plugins().Status(); len(st) != 1 || st[0].OK || !strings.Contains(st[0].Error, "built-in tool") {
+		t.Fatalf("status: %+v", st)
 	}
 }

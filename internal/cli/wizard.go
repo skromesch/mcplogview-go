@@ -115,9 +115,10 @@ func (u *ui) input(title, def string, validate func(string) error) (string, erro
 	in := huh.NewInput().Title(title).Value(&v)
 	if validate != nil {
 		// huh's plain mode validates the raw answer before applying the
-		// default, so an empty Enter must be judged as the default value.
+		// default, so an empty Enter must be judged as the default value. In
+		// the TUI the default is typed in already: empty means cleared.
 		in = in.Validate(func(s string) error {
-			if strings.TrimSpace(s) == "" && def != "" {
+			if u.plain && strings.TrimSpace(s) == "" && def != "" {
 				s = def
 			}
 			return validate(s)
@@ -220,17 +221,12 @@ func (w *wizard) chooseTarget(flagPath string) (string, error) {
 func (w *wizard) menu() error {
 	for {
 		w.ui.printf("\nConfig: %s\n", w.file.Path)
-		if len(w.file.Sources) == 0 {
-			w.ui.printf("  (no sources yet)\n")
-		}
-		for _, s := range w.file.Sources {
-			w.ui.printf("  %s %-18s %-7s %s\n", map[bool]string{false: "[x]", true: "[ ]"}[s.Disabled], s.ID, s.Type, Describe(s))
-		}
+		w.printSources()
 		w.ui.printf("\n")
 
 		opts := []choice{{"Add a source", "add"}}
 		if len(w.file.Sources) > 0 {
-			opts = append(opts, choice{"Switch sources on / off", "toggle"}, choice{"Remove a source", "remove"}, choice{"Test all sources", "check"})
+			opts = append(opts, choice{"View or edit a source", "edit"}, choice{"Switch sources on / off", "toggle"}, choice{"Remove a source", "remove"}, choice{"Test all sources", "check"})
 		}
 		opts = append(opts,
 			choice{"Server mode: stdio or HTTP (one central instance)", "server"},
@@ -245,6 +241,8 @@ func (w *wizard) menu() error {
 		switch v {
 		case "add":
 			err = w.addSource()
+		case "edit":
+			err = w.editSource()
 		case "toggle":
 			err = w.toggleSources()
 		case "remove":
@@ -254,7 +252,7 @@ func (w *wizard) menu() error {
 		case "server":
 			err = w.serverMode()
 		case "register":
-			runRegister([]string{"--config", w.file.Path}, w.ui.out, w.stderr)
+			w.showRegistration()
 		case "plugins":
 			err = w.plugins()
 		case "quit":
@@ -272,6 +270,41 @@ func (w *wizard) menu() error {
 			return err
 		}
 	}
+}
+
+// save writes the file, unless somebody else changed it since the wizard read
+// it. Then it loads the new content, if it can, and goes back to the menu.
+func (w *wizard) save() error {
+	err := w.file.Save()
+	if errors.Is(err, configure.ErrChanged) {
+		return w.reload()
+	}
+	return err
+}
+
+func (w *wizard) reload() error {
+	w.ui.printf("✗ not saved: %v\n", configure.ErrChanged)
+	file, err := configure.Open(w.file.Path)
+	if err != nil {
+		w.ui.printf("  Its new content cannot be read: %v\n  Repeat the last step when the file is in order again.\n", err)
+		if w.file, err = w.file.WithoutChanges(); err != nil {
+			return err
+		}
+		return errBack
+	}
+	w.file = file
+	w.ui.printf("  Its new content is loaded. Please repeat the last step.\n")
+	return errBack
+}
+
+// showRegistration tells how agents connect, also when nothing is saved yet.
+func (w *wizard) showRegistration() {
+	if _, err := os.Stat(w.file.Path); errors.Is(err, os.ErrNotExist) {
+		w.ui.printf("\n%s does not exist yet: add a source first, then register with:\n\n", w.file.Path)
+		newRegistration(config.Defaults().Transport, w.file.Path).print(w.ui.out)
+		return
+	}
+	runRegister([]string{"--config", w.file.Path}, w.ui.out, w.stderr)
 }
 
 // errInputClosed ends the wizard when a piped input is exhausted.
@@ -336,25 +369,15 @@ func (w *wizard) addSource() error {
 		return nil
 	}
 
-	w.ui.printf("\nChecking %s ...\n", Describe(src))
-	if perr := logs.Probe(expand(src)); perr != nil {
-		w.ui.printf("✗ %v\n", perr)
-		save, err := w.ui.confirm("Save this source anyway?", false)
-		if err != nil {
-			return err
-		}
-		if !save {
-			return nil
-		}
-	} else {
-		w.ui.printf("✓ reachable and readable\n")
+	if ok, err := w.probe(src, "Save this source anyway?"); err != nil || !ok {
+		return err
 	}
 
 	if err := w.file.Add(src); err != nil {
 		w.ui.printf("✗ %v\n", err)
 		return nil
 	}
-	if err := w.file.Save(); err != nil {
+	if err := w.save(); err != nil {
 		return err
 	}
 	w.ui.printf("✓ saved %s to %s\n", src.ID, w.file.Path)
@@ -473,10 +496,13 @@ var browseStartDir = func(remote bool) string {
 
 // browseFile lets the user walk the file system of loc (local or over ssh).
 func (w *wizard) browseFile(loc config.Source) (string, error) {
+	return w.browseFrom(loc, browseStartDir(loc.Host != ""))
+}
+
+func (w *wizard) browseFrom(loc config.Source, dir string) (string, error) {
 	remote := loc.Host != ""
 	join := filepath.Join
 	parent := filepath.Dir
-	dir := browseStartDir(remote)
 	if remote {
 		join, parent = path.Join, logs.ParentDir
 	}
@@ -555,19 +581,25 @@ func trunc(s string, n int) string {
 	return s[:n-1] + "…"
 }
 
-// describe asks for id, label, description and hint.
-func (w *wizard) describe(src *config.Source) error {
-	def := w.uniqueID(slug(defaultName(*src)))
-	id, err := w.ui.input("Source id (used by agents, e.g. "+def+")", def, func(s string) error {
+// askID asks for a source id no other source has; own is the id that the
+// source has now, if any.
+func (w *wizard) askID(title, def, own string) (string, error) {
+	return w.ui.input(title, def, func(s string) error {
 		s = strings.TrimSpace(s)
 		switch {
 		case !idPattern.MatchString(s):
 			return errors.New("letters, digits, '_', '.', '-' only")
-		case w.file.Find(s) >= 0:
+		case s != own && w.file.Find(s) >= 0:
 			return fmt.Errorf("id %q is already used", s)
 		}
 		return nil
 	})
+}
+
+// describe asks for id, label, description and hint.
+func (w *wizard) describe(src *config.Source) error {
+	def := w.uniqueID(slug(defaultName(*src)))
+	id, err := w.askID("Source id (used by agents, e.g. "+def+")", def, "")
 	if err != nil {
 		return err
 	}
@@ -612,16 +644,8 @@ func (w *wizard) uniqueID(base string) string {
 }
 
 func (w *wizard) removeSource() error {
-	opts := make([]choice, 0, len(w.file.Sources)+1)
-	for _, s := range w.file.Sources {
-		opts = append(opts, choice{fmt.Sprintf("%-18s %s", s.ID, Describe(s)), s.ID})
-	}
-	opts = append(opts, choice{"« back", "back"})
-	id, err := w.ui.selectOne("Remove which source?", "", opts, false)
-	if err != nil || id == "back" {
-		if err == nil {
-			err = errBack
-		}
+	id, err := w.pickSource("Remove which source?")
+	if err != nil {
 		return err
 	}
 	ok, err := w.ui.confirm(fmt.Sprintf("Remove %q from %s?", id, w.file.Path), false)
@@ -631,7 +655,7 @@ func (w *wizard) removeSource() error {
 	if err := w.file.Remove(id); err != nil {
 		return err
 	}
-	if err := w.file.Save(); err != nil {
+	if err := w.save(); err != nil {
 		return err
 	}
 	w.ui.printf("✓ removed %s\n", id)
@@ -641,7 +665,7 @@ func (w *wizard) removeSource() error {
 func (w *wizard) checkAll() {
 	sources := make([]config.Source, 0, len(w.file.Sources))
 	for _, s := range w.file.Sources {
-		sources = append(sources, expand(s))
+		sources = append(sources, expand(s, w.baseDir()))
 	}
 	w.ui.printf("Testing %d source(s) ...\n", len(sources))
 	for _, r := range checkSources(sources) {
@@ -715,7 +739,7 @@ func (w *wizard) toggleSources() error {
 		w.ui.printf("(no changes)\n")
 		return nil
 	}
-	if err := w.file.Save(); err != nil {
+	if err := w.save(); err != nil {
 		return err
 	}
 	w.ui.printf("✓ saved. A running mcplogview picks this up within a few seconds.\n")
@@ -773,7 +797,7 @@ func (w *wizard) serverMode() error {
 		}
 		change.port, _ = strconv.Atoi(portS)
 
-		if change.path, err = w.ui.input("URL path", cur.Path, required("path")); err != nil {
+		if change.path, err = w.ui.input("URL path", cur.Path, func(s string) error { return config.CheckURLPath(strings.TrimSpace(s)) }); err != nil {
 			return err
 		}
 
@@ -787,9 +811,14 @@ func (w *wizard) serverMode() error {
 	}
 
 	next, generated, err := applyTransport(w.file, change)
+	if errors.Is(err, configure.ErrChanged) {
+		return w.reload()
+	}
 	if err != nil {
 		w.ui.printf("✗ %v\n", err)
-		return nil
+		// else the next save would write the refused step, too
+		w.file, err = w.file.WithoutChanges()
+		return err
 	}
 	w.ui.printf("\n✓ saved to %s\n", w.file.Path)
 	printTransport(w.ui.out, next, generated)
@@ -849,8 +878,8 @@ func (w *wizard) plugins() error {
 		}
 		v, err := w.ui.selectOne("Plugins", "", []choice{
 			{"List plugins (install state, whether they load)", "list"},
-			{"Sync: install / check out the locked commits", "sync"},
-			{"Update: move to the latest commit of \"ref\" and re-lock", "update"},
+			{"Sync: install the locked commits and files", "sync"},
+			{"Update: take the latest of \"ref\" or \"path\" and re-lock", "update"},
 			{"Switch plugins on / off", "toggle"},
 			{"« back to menu", "back"},
 		}, false)
@@ -896,6 +925,9 @@ func (w *wizard) pluginRun(fn func(*pluginmgr.Manager) error) {
 	m, err := newPluginManager(w.file.Path, w.ui.out)
 	if err == nil {
 		err = fn(m)
+		for _, warning := range pluginWarnings(m.Config, nil, false) {
+			w.ui.printf("%s\n", warning)
+		}
 	}
 	if err != nil {
 		w.ui.printf("✗ %v\n", err)
@@ -931,7 +963,7 @@ func (w *wizard) togglePlugins(ps []configure.PluginState) error {
 		w.ui.printf("(no changes)\n")
 		return nil
 	}
-	if err := w.file.Save(); err != nil {
+	if err := w.save(); err != nil {
 		return err
 	}
 	w.ui.printf("✓ saved. A running mcplogview reloads plugins within a few seconds.\n")

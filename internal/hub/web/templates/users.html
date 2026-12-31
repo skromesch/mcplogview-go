@@ -1,0 +1,30 @@
+{{define "kind"}}{{template "split" .Data.List}}{{end}}
+{{define "list"}}{{template "list-column" .Data.List}}{{end}}
+{{define "content"}}{{$csrf := .CSRF}}{{$list := .Data.List}}
+{{with .Data.Row}}<div class="head"><div><h1>{{.Name}}{{if .Own}} [[(you)||(te)]]{{end}}</h1>
+<p class="muted">{{or .Address .Provider}}</p></div></div>
+<dl class="facts">
+<div><dt>[[Provider||Szolgáltató]]</dt><dd>{{.Provider}}{{if .Unavailable}}<p class="warn">[[not configured, so they cannot sign in||nincs beállítva, így nem tud belépni]]</p>{{end}}</dd></div>
+<div><dt>[[Last sign-in||Utolsó belépés]]</dt><dd>{{if .Local}}–{{else}}{{time .LastLogin}}{{end}}</dd></div>
+<div><dt>[[Status||Állapot]]</dt><dd><span class="status {{if .Disabled}}bad{{else}}ok{{end}}">{{if .Disabled}}[[blocked||letiltva]]{{else}}[[allowed||engedélyezve]]{{end}}</span></dd></div>
+<div><dt>[[System administrator||Rendszeradmin]]</dt><dd>{{if .SysAdmin}}[[yes||igen]]{{else}}[[no||nem]]{{end}}</dd></div>
+</dl>
+{{if .Local}}<p class="muted">[[The rights of the local administrator come from the settings of the server and cannot be changed here.||A helyi admin jogát a szerver beállításai adják, itt nem módosítható.]]</p>
+{{else if .Own}}<p class="muted">[[Only another system administrator can change your own access and system administrator rights.||A saját hozzáférésedet és rendszeradmin jogodat csak egy másik rendszeradmin módosíthatja.]]</p>
+{{else}}<section aria-labelledby="rights-title">
+<h2 id="rights-title">[[System administrator rights||Rendszeradmin jog]]</h2>
+<p>[[A system administrator reaches every project, and manages the users, groups and plugins.||A rendszeradmin minden projektet elér, és ő kezeli a felhasználókat, a csoportokat és a plugineket.]]</p>
+<form method="post" action="/users/{{.ID}}/sysadmin"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="value" value="{{if .SysAdmin}}0{{else}}1{{end}}">{{template "stay" $list}}<button type="submit"{{if .SysAdmin}} class="danger"{{end}} aria-label="{{if .SysAdmin}}[[Take away rights, system administrator||Jog elvétele, rendszeradmin]]{{else}}[[Grant rights, system administrator||Jog megadása, rendszeradmin]]{{end}}: {{.Name}}">{{if .SysAdmin}}[[Take away rights||Jog elvétele]]{{else}}[[Grant rights||Jog megadása]]{{end}}</button></form>
+</section>
+<section aria-labelledby="access-title">
+<h2 id="access-title">[[Access||Hozzáférés]]</h2>
+<p>[[Blocking signs the user out at once, and their tokens stop working; after unblocking, tokens that have not expired work again.||A letiltás azonnal kilépteti a felhasználót, és a tokenjei sem működnek; engedélyezés után a le nem járt tokenek újra élnek.]]</p>
+<form method="post" action="/users/{{.ID}}/disabled"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="value" value="{{if .Disabled}}0{{else}}1{{end}}">{{template "stay" $list}}<button type="submit"{{if not .Disabled}} class="danger"{{end}} aria-label="{{if .Disabled}}[[Unblock||Engedélyezés]]{{else}}[[Block||Letiltás]]{{end}}: {{.Name}}">{{if .Disabled}}[[Unblock||Engedélyezés]]{{else}}[[Block||Letiltás]]{{end}}</button></form>
+</section>{{end}}
+{{else}}<div class="blank"><p>[[People appear here after their first sign-in. You can give them a role in a project before that, under Members of the project or of its group:||Az emberek az első belépésük után jelennek meg itt. Szerepet egy projektben már előtte is kaphatnak, a projekt vagy a csoportja Tagok részén:]] <a href="/">[[Projects||Projektek]]</a></p>
+<p>[[Choose a user from the list to see their details and rights.||Válassz egy felhasználót a listából: itt nyílnak meg az adatai és a jogai.]]</p>
+<dl class="facts">
+<div><dt>[[Total||Összesen]]</dt><dd>{{.Data.List.Total}}</dd></div>
+<div><dt>[[System administrator||Rendszeradmin]]</dt><dd>{{.Data.Admins}}</dd></div>
+<div><dt>[[Blocked||Letiltva]]</dt><dd>{{.Data.Blocked}}</dd></div>
+</dl></div>{{end}}{{end}}

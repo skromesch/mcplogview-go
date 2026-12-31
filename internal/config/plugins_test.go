@@ -1,7 +1,9 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -30,17 +32,17 @@ func TestPluginDirsDefault(t *testing.T) {
 
 func okPlugin() PluginRef {
 	return PluginRef{
-		Name:  "stations",
+		Name:  "webservers",
 		Allow: []string{"ssh", "fs"},
-		SSH:   &PluginSSH{AllowedCIDRs: []string{"10.0.0.0/24"}, User: "root", IdentityFile: "k"},
+		SSH:   &PluginSSH{AllowedCIDRs: []string{"10.0.0.0/24"}, User: "logs", IdentityFile: "k"},
 		FS:    &PluginFS{Roots: []string{"/var/log"}},
 	}
 }
 
 func TestPluginValidation(t *testing.T) {
 	cases := map[string]func(p *PluginRef){
-		"uppercase name":    func(p *PluginRef) { p.Name = "Stations" },
-		"space in name":     func(p *PluginRef) { p.Name = "ol gi" },
+		"uppercase name":    func(p *PluginRef) { p.Name = "Webservers" },
+		"space in name":     func(p *PluginRef) { p.Name = "web servers" },
 		"empty name":        func(p *PluginRef) { p.Name = "" },
 		"unknown allow":     func(p *PluginRef) { p.Allow = []string{"exec"} },
 		"ssh without block": func(p *PluginRef) { p.SSH = nil },
@@ -80,6 +82,20 @@ func TestPluginValidation(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestInstancesRange(t *testing.T) {
+	for n, ok := range map[int]bool{0: true, 1: true, 16: true, -1: false, 17: false} {
+		p := okPlugin()
+		p.Instances = n
+		err := p.Validate()
+		if (err == nil) != ok {
+			t.Errorf("instances %d: %v", n, err)
+		}
+		if err != nil && !strings.Contains(err.Error(), "instances must be 0..16") {
+			t.Errorf("instances %d: unclear error %v", n, err)
+		}
+	}
 }
 
 func TestPluginPathsResolveAgainstConfigDir(t *testing.T) {
@@ -146,5 +162,61 @@ func TestPluginGitValidation(t *testing.T) {
 	cfg.Plugins = []PluginRef{{Name: "x", Git: "https://h/a.git", Ref: "v1.0"}}
 	if err := cfg.Finalize(t.TempDir()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Fields that only the hub reads, such as the description, change nothing.
+func TestPluginDescriptionIsIgnored(t *testing.T) {
+	load := func(extra string) Config {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "c.json")
+		if err := os.WriteFile(path, []byte(`{"pluginDirs":["/p"],"skillsDir":"/s","plugins":[{"name":"a"`+extra+`}]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c, err := Load(path)
+		if err != nil {
+			t.Fatalf("%s: %v", extra, err)
+		}
+		return c
+	}
+	want := load("")
+	for _, extra := range []string{`,"description":"What it does"`, `,"description":5`} {
+		if got := load(extra); !reflect.DeepEqual(got.Plugins, want.Plugins) {
+			t.Errorf("%s: %+v", extra, got.Plugins)
+		}
+	}
+}
+
+func TestPluginPath(t *testing.T) {
+	for _, c := range []struct {
+		ref PluginRef
+		ok  bool
+	}{
+		{PluginRef{Name: "a", Path: "../shop.zip"}, true},
+		{PluginRef{Name: "a", Path: "~/my plugins/shop"}, true},
+		{PluginRef{Name: "a", Path: "x", Git: "https://git.example/x"}, false},
+		{PluginRef{Name: "a", Path: "x", Ref: "main"}, false},
+		{PluginRef{Name: "a", Path: "x\x00"}, false},
+	} {
+		if err := c.ref.Validate(); (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c.ref, err)
+		}
+	}
+}
+
+func TestPluginSubdir(t *testing.T) {
+	for dir, ok := range map[string]bool{
+		"": true, "a": true, "tools/logs": true, "tools/my logs": true, ".hidden/x": true,
+		"/a": false, "a/": false, "./a": false, ".": false, "..": false, "../a": false, "a/../b": false, "a/..": false, "a//b": false,
+		`a\b`: false, "C:a": false, "a\x00": false, "a\nb": false, ".git": false, "a/.GIT/x": false,
+	} {
+		if err := (PluginRef{Name: "x", Git: "https://git.example/a.git", Subdir: dir}).Validate(); (err == nil) != ok {
+			t.Errorf("%q: %v", dir, err)
+		}
+	}
+	for _, r := range []PluginRef{{Name: "x", Subdir: "a"}, {Name: "x", Path: "b", Subdir: "a"}} {
+		if r.Validate() == nil {
+			t.Errorf("%+v was accepted", r)
+		}
 	}
 }

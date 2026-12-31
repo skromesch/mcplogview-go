@@ -1,7 +1,8 @@
 # Interactive setup (`mcplogview configure`)
 
-`mcplogview configure` is a menu-driven editor for your config file. You never have to write JSON by hand,
-but everything it does is also available as plain commands (see the [command reference](cli.md)).
+`mcplogview configure` is a menu-driven editor for your config file. You never have to write JSON by hand.
+Almost everything it does is also available as plain commands (see the [command line manual](cli.md)); only editing an
+existing source is not.
 
 **Keys:** arrow keys move, **Enter** chooses, lists filter **as you type**, **Ctrl+C** goes back to the menu
 (from the menu it quits). Lists that need a choice always include a "back" entry as well.
@@ -21,11 +22,15 @@ If no config exists yet, the first question is where to put it:
 If a config is found, it is edited in place and the header says which file it is. Only the parts the wizard
 manages change; other keys in the file are kept.
 
+If another program changes the file while the wizard is open, the wizard does not overwrite it: it loads the new
+content, says so and returns to the menu, where you repeat the last step.
+
 ## The main menu
 
 ![main menu](screenshots/03-wizard-menu-empty.svg)
 
-Above the menu you see the file being edited and its sources: `[x]` means switched on, `[ ]` off.
+Above the menu you see the file being edited and its sources: `[x]` means switched on, `[ ]` off. With more than
+12 sources it shows only how many there are; **View or edit a source** has the full list.
 
 ## Adding a local file
 
@@ -78,6 +83,20 @@ Pressing **Ctrl+C** in any step returns to the menu without saving anything:
 
 ![back at the menu after Ctrl+C](screenshots/11-wizard-back-with-ctrl-c.svg)
 
+## Viewing and editing a source
+
+**View or edit a source** lists all sources; type to filter by id, host or path. Enter opens one and shows its
+fields with their values:
+
+![the fields of a source](screenshots/19-wizard-edit.svg)
+
+Choose a field to change it. Nothing is written before **Save the changes**; Ctrl+C in a field keeps the other
+changes, Ctrl+C in the list of fields drops them all. If the file, container or connection changed, the source is
+read once before saving, as when adding it. Optional fields are emptied with `-`.
+
+The type of a source cannot be changed: add a new one instead. A new id needs a new name for the source's
+[skill file](sources.md), too.
+
 ## Switching sources on and off
 
 **Switch sources on / off** shows every source with a checkbox. Space (or `x`) toggles, Enter confirms:
@@ -124,6 +143,7 @@ More in [HTTP mode](http-mode.md).
 **Plugins: list, sync, update, switch on / off** opens a sub-menu for the plugins in the config file
 (see [Lua plugins](plugins.md)):
 
-- **List** shows the same table as `mcplogview plugin list` (enabled, git@ref, locked and installed commit, state, load status).
-- **Sync** runs `mcplogview plugin sync` for all plugins; **Update** runs `sync --update` for all or one chosen plugin.
+- **List** shows the same table as `mcplogview plugin list` (enabled, git@ref:subdir or path, locked and installed commit or digest, state, load status).
+- **Sync** runs `mcplogview plugin sync` for all plugins; **Update** runs `sync --update` for all or one chosen
+  plugin. Both also say when a plugin lacks a required option.
 - **Switch plugins on / off** works like the source toggle and sets `"enabled"` in the plugin entry, keeping the rest of it.

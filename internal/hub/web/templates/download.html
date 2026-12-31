@@ -1,0 +1,39 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "where"}}{{template "project-where" .Data.Head}}{{end}}
+{{define "content"}}<h1>[[Download||Letöltés]]</h1>
+<p>[[You get a zip file with which you can read the project's logs on your own machine, with the local program||Egy zip fájlt kapsz, amellyel a projekt logjait a saját gépeden is olvashatod, a helyi]] <code>mcplogview</code>[[. You then do not reach the logs through the hub: your machine logs in to the servers, with your key.|| programmal. A logokat így nem a hubon át éred el: a géped lép be a szerverekre, a te kulcsoddal.]]</p>
+{{if .Data.Counted}}{{with .Data.Count}}<dl class="facts">
+<div><dt>[[Sources||Források]]</dt><dd>{{.Sources}}{{if ne .Sources .AllSources}}[[ of||, összesen]] {{.AllSources}} [[in the project||van a projektben]]{{end}}</dd></div>
+<div><dt>[[Skills||Skillek]]</dt><dd>{{.Skills}}</dd></div>
+<div><dt>[[Plugins||Pluginek]]</dt><dd>{{if eq .Plugins .AllPlugins}}{{.Plugins}}{{else if $.Data.System}}{{.Plugins}}[[ of||, összesen]] {{.AllPlugins}} [[in the project||van a projektben]]{{else}}[[not included,||nincs benne,]] {{.AllPlugins}} [[in the project||van a projektben]]{{end}}</dd></div>
+</dl>
+{{if not (or .Sources .Plugins)}}<p class="notice warn">[[This zip would have neither a source nor a plugin, so there would be nothing to read with the local program.||Ebben a zipben most nem lesz sem forrás, sem plugin, ezért a helyi programmal nem lesz mit olvasnod.]]</p>
+{{end}}{{end}}{{end}}<section aria-labelledby="in-title">
+<h2 id="in-title">[[What is in it||Ami benne van]]</h2>
+<ul class="issues">
+<li>[[the settings of the remote sources||a távoli források beállításai]]{{if .Data.System}} [[and the blocks of the plugins||és a pluginek blokkjai]]{{end}} (<code>mcplogview.json</code>)</li>
+<li>[[the skills of the sources||a források skilljei]]</li>
+<li>[[the approved keys of the servers, as on the page SSH keys (||a szerverek jóváhagyott kulcsai, ahogy az SSH kulcsok oldalon látszanak (]]<code>known_hosts</code>)</li>
+{{if .Data.System}}<li>[[the files of the plugins||a pluginek fájljai]]</li>
+{{end}}<li>[[instructions for the setup, with exact commands (||leírás a beállításhoz, pontos parancsokkal (]]<code>[[README.md||OLVASSEL.md]]</code>)</li>
+</ul>
+<p>[[Labels, descriptions, hints and skills are included as they were typed: if somebody wrote a password into them, it will be in there too.||A címkék, leírások, tippek és skillek úgy kerülnek bele, ahogy beírták őket: ha valaki jelszót írt beléjük, az is benne lesz.]]</p>
+</section>
+<section aria-labelledby="out-title">
+<h2 id="out-title">[[What is not in it||Ami nincs benne]]</h2>
+<ul class="issues">
+<li>[[The private SSH keys and the tokens. You need a key of your own that the servers accept.||A privát SSH kulcsok és a tokenek. Saját kulcs kell, amelyet a szerverek elfogadnak.]]</li>
+<li>[[What works only on the hub's server: the sources of files and containers there||Ami csak a hub szerverén működik: az ottani fájlok és konténerek forrásai]]{{if .Data.System}}[[, and the plugins' folders there (||, és a pluginek ottani mappái (]]<code>fs.roots</code>){{end}}.</li>
+{{if not .Data.System}}<li>[[The plugins. Their settings and files may hold secrets, so only a system administrator can download them.||A pluginek. A beállításaikban és a fájljaikban titkok lehetnek, ezért ezeket csak rendszeradmin töltheti le.]]</li>
+{{end}}<li>[[Fields that the hub does not know, and incomplete or invalid entries.||A mezők, amelyeket a hub nem ismer, és a hiányos vagy hibás bejegyzések.]]</li>
+<li>[[The members and the audit log.||A tagok és a napló.]]</li>
+</ul>
+<p>[[If a source||Ha egy forrás]]{{if .Data.System}}[[, a plugin||, egy plugin]]{{end}} [[or a file of theirs is left out,||vagy egy hozzá tartozó fájl kimarad, az]] <code>[[README.md||OLVASSEL.md]]</code> [[names it and tells why.||megnevezi, és az okát is leírja.]]</p>
+</section>
+{{if .Data.System}}<p class="notice warn">[[The settings and files of the plugins go into the zip unchanged and may hold a password or another secret. Pass it on only to those who may know these.||A pluginek beállításai és fájljai változatlanul kerülnek a zipbe, és jelszó vagy más titok lehet bennük. Csak annak add tovább, aki ezeket ismerheti.]]</p>{{end}}
+<form method="post" action="/projects/{{.Data.Head.Project.ID}}/download">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="actions"><button type="submit" class="primary">[[Download zip||Zip letöltése]]</button></div>
+</form>
+<p class="muted">[[The download is recorded in the project's audit log.||A letöltés bekerül a projekt naplójába.]]</p>{{end}}

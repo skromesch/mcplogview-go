@@ -1,0 +1,52 @@
+{{define "content"}}{{$csrf := .CSRF}}{{$groups := .Data.Groups}}<h1>[[System||Rendszer]]</h1>
+<section aria-labelledby="groups-title">
+<h2 id="groups-title">[[Groups||Csoportok]]</h2>
+{{if $groups}}<table class="table stack">
+<thead><tr><th>[[Group||Csoport]]</th><th>[[Projects||Projektek]]</th><th>[[Rename||Átnevezés]]</th><th><span class="hide">[[Action||Művelet]]</span></th></tr></thead>
+<tbody>
+{{range $groups}}<tr>
+<td data-label="[[Group||Csoport]]"><a href="/groups/{{.ID}}">{{.Name}}</a> <span class="muted">{{.ID}}</span></td>
+<td data-label="[[Projects||Projektek]]">{{.Projects}}</td>
+<td data-label="[[Rename||Átnevezés]]"><form method="post" action="/admin/groups/{{.ID}}/rename" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input name="name" value="{{.Name}}" required maxlength="200" aria-label="[[New name:||Új név:]] {{.Name}}"><button type="submit" class="small">[[Rename||Átnevezés]]</button></form></td>
+<td class="act">{{if .Projects}}<span class="muted">[[only an empty one can be deleted||csak üresen törölhető]]</span>{{else}}<form method="post" action="/admin/groups/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="small danger" aria-label="[[Delete:||Törlés:]] {{.Name}}">[[Delete||Törlés]]</button></form>{{end}}</td>
+</tr>
+{{end}}</tbody>
+</table>{{else}}<p class="muted">[[There are no groups yet.||Még nincs csoport.]]</p>{{end}}
+<h3>[[New group||Új csoport]]</h3>
+<form method="post" action="/admin/groups" class="fields">
+<input type="hidden" name="csrf" value="{{$csrf}}">
+<div class="field"><label for="group-id">[[ID||Azonosító]]</label>
+<input id="group-id" name="id" value="{{.Data.Form.Get "id"}}" required maxlength="63" pattern="[a-z0-9][a-z0-9\-]*" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="group-id-hint">
+<p class="hint" id="group-id-hint">[[Lower-case letters without accents, digits and hyphens. It cannot be changed later.||Ékezet nélküli kisbetű, számjegy és kötőjel. Később nem változtatható.]]</p></div>
+<div class="field"><label for="group-name">[[Name||Név]]</label>
+<input id="group-name" name="name" value="{{.Data.Form.Get "name"}}" required maxlength="200" autocomplete="off"></div>
+<div class="actions"><button type="submit" class="primary">[[Create group||Csoport létrehozása]]</button></div>
+</form>
+</section>
+<section aria-labelledby="projects-title">
+<h2 id="projects-title">[[Projects||Projektek]]</h2>
+<p>[[When a project moves, the members of the new group get access in place of those of the old one. The project's keys, its own members and its audit log go with it.||Áthelyezéskor az új csoport tagjai kapnak hozzáférést a régié helyett. A projekt kulcsai, saját tagjai és naplója vele mennek.]]</p>
+{{if .Data.Projects}}<table class="table stack">
+<thead><tr><th>[[Project||Projekt]]</th><th>[[Group||Csoport]]</th><th>[[Local folders and containers||Helyi mappák és konténerek]]</th></tr></thead>
+<tbody>
+{{range .Data.Projects}}{{$p := .}}<tr>
+<td data-label="[[Project||Projekt]]"><a href="/projects/{{.ID}}">{{.Name}}</a> <span class="muted">{{.ID}}</span></td>
+<td data-label="[[Group||Csoport]]"><form method="post" action="/admin/projects/{{.ID}}/move" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><select name="group" aria-label="[[Group:||Csoport:]] {{.Name}}">{{range $groups}}<option value="{{.ID}}"{{if eq .ID $p.GroupID}} selected{{end}}>{{.Name}}</option>{{end}}</select><button type="submit" class="small">[[Move||Áthelyezés]]</button></form></td>
+<td data-label="[[Local folders and containers||Helyi mappák és konténerek]]"><a href="/admin/projects/{{.ID}}/grants" aria-label="[[Permissions:||Engedélyek:]] {{.Name}}">[[Permissions||Engedélyek]]</a></td>
+</tr>
+{{end}}</tbody>
+</table>{{else}}<p class="muted">[[There are no projects yet.||Még nincs projekt.]]</p>{{end}}
+</section>
+<section aria-labelledby="unlisted-title">
+<h2 id="unlisted-title">[[Folders without a project||Projekt nélküli mappák]]</h2>
+<p>[[These are in the||A]] <code>projects</code> [[folder, but no project belongs to them. They may hold keys.||mappában vannak, de nem tartozik hozzájuk projekt. Kulcsok lehetnek bennük.]]</p>
+{{if not .Data.Unlisted}}<p class="muted">[[There are none.||Nincs ilyen mappa.]]</p>{{else if not $groups}}<p>{{range .Data.Unlisted}}<code>{{.}}</code> {{end}}</p><p>[[To adopt one, create a group first.||A felvételhez előbb hozz létre egy csoportot.]]</p>{{else}}<table class="table stack">
+<thead><tr><th>[[Folder||Mappa]]</th><th>[[Adopt||Felvétel]]</th></tr></thead>
+<tbody>
+{{range .Data.Unlisted}}<tr>
+<td data-label="[[Folder||Mappa]]"><code>projects/{{.}}</code></td>
+<td data-label="[[Adopt||Felvétel]]"><form method="post" action="/admin/adopt" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="id" value="{{.}}"><input name="name" value="{{.}}" required maxlength="200" aria-label="[[Display name:||Megjelenő név:]] {{.}}"><select name="group" aria-label="[[Group:||Csoport:]] {{.}}">{{range $groups}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select><button type="submit" class="small">[[Adopt as a project…||Felvétel projektként…]]</button></form></td>
+</tr>
+{{end}}</tbody>
+</table>{{end}}
+</section>{{end}}

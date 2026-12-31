@@ -1,0 +1,58 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "where"}}{{template "project-where" .Data.Head}}{{end}}
+{{define "kind"}}{{template "split" .Data.List}}{{end}}
+{{define "list"}}{{template "list-column" .Data.List}}{{end}}
+{{define "plugin-block"}}<form method="post" action="{{.Data.Action}}" class="fields wide">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="digest" value="{{.Data.Digest}}">
+{{template "stay" .Data.List}}
+{{if .Data.Edit}}<input type="hidden" name="name" value="{{.Data.Name}}">{{end}}
+<div class="field"><label for="block">[[The plugin's block (JSON)||A plugin blokkja (JSON)]]</label>
+<textarea id="block" name="block" class="mono" rows="18" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="block-hint">
+{{.Data.Block}}</textarea>
+<p class="hint" id="block-hint"><span class="warn">{{template "plugin-warning"}}</span> [[The||A]] <code>description</code> [[says in one short paragraph what the plugin does (at most 500 characters). Project administrators see it too; only system administrators see the rest of the block.||mondja el egy rövid bekezdésben, mit csinál a plugin (legfeljebb 500 karakter). Ezt a projektadminok is látják, a blokk többi részét csak a rendszeradminok.]]{{if .Data.Edit}} [[The name cannot be changed. If the plugin is switched off, it stays off after saving unless you write into the block:||A név nem változtatható. Ha a plugin ki van kapcsolva, mentés után is kikapcsolva marad, hacsak nem írod bele:]] <code>"enabled": true</code>[[. The hub then tries it first.||. Ilyenkor a hub előbb kipróbálja.]]{{else}} [[A new plugin is added switched off unless you write into the block:||Az új plugin kikapcsolva kerül be, hacsak nem írod bele:]] <code>"enabled": true</code>.{{end}} [[Keys of the project are given as||A projekt kulcsai]] <code>[[ssh/keys/&lt;name&gt;||ssh/keys/&lt;név&gt;]]</code>[[, and the folders in|| alakban adhatók meg, az]] <code>fs.roots</code> [[must be inside the folders that are allowed for the project. In the||mappáinak a projekthez engedélyezett mappákon belül kell lenniük. A]] <code>http</code> [[block,||blokk]] <code>tokenFile</code> [[has the form||értéke]] <code>[[secrets/&lt;name&gt;||secrets/&lt;név&gt;]]</code>[[; set the token itself after saving, on the page of the plugin, and do not write it into the block.|| alakú; magát a tokent mentés után, a plugin oldalán lehet megadni, a blokkba ne írd bele.]]{{if .Data.Hosts}} [[The||A]] <code>git</code> [[address can only have the host||cím hosztja csak ez lehet:]] {{range $i, $h := .Data.Hosts}}{{if $i}}, {{end}}<code>{{$h}}</code>{{end}}.{{end}}</p></div>
+<div class="actions"><button type="submit"{{if .Data.Edit}} class="primary"{{end}}>{{if .Data.Edit}}[[Save||Mentés]]{{else}}[[Add with the block||Felvétel a blokkal]]{{end}}</button>{{if .Data.Edit}} <a class="button" href="{{.Data.Cancel}}">[[Cancel||Mégse]]</a>{{end}}</div>
+</form>{{end}}
+{{define "content"}}<h1>{{.Data.Title}}</h1>
+{{if .Data.Edit}}{{template "plugin-block" .}}{{else}}
+<p>[[A new plugin is added switched off. On its page you can then enter its settings, try it, and switch it on when it works.||Az új plugin kikapcsolva kerül be. Utána az oldalán megadhatod a beállításait, kipróbálhatod, és ha működik, bekapcsolhatod.]]</p>
+<form method="post" action="{{.Data.Action}}" enctype="multipart/form-data" class="fields origin">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="digest" value="{{.Data.Digest}}">
+{{template "stay" .Data.List}}
+<div class="field"><label for="name">[[Name of the plugin||A plugin neve]]</label>
+<input id="name" name="name" value="{{.Data.Name}}" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="name-hint">
+<p class="hint" id="name-hint">[[Lower-case letters without accents, digits, hyphens and underscores, for example shop-orders. It cannot be changed later.||Ékezet nélküli kisbetű, számjegy, kötőjel és aláhúzás lehet benne, például shop-orders. Később nem változtatható.]]</p></div>
+<fieldset><legend>[[Where its files come from||Honnan jönnek a fájljai]]</legend>
+<div class="choice"><input type="radio" id="from-upload" name="from" value="upload"{{if eq .Data.From "upload"}} checked{{end}}><label for="from-upload">[[An uploaded zip||Feltöltött zipből]]</label></div>
+{{if or .Data.Names (eq .Data.From "folder")}}<div class="choice"><input type="radio" id="from-folder" name="from" value="folder"{{if eq .Data.From "folder"}} checked{{end}}><label for="from-folder">[[The server's folder||A szerver mappájából]]</label></div>{{end}}
+<div class="choice"><input type="radio" id="from-git" name="from" value="git"{{if eq .Data.From "git"}} checked{{end}}><label for="from-git">[[A git repository||Git repóból]]</label></div>
+<div class="choice"><input type="radio" id="from-later" name="from" value="later"{{if eq .Data.From "later"}} checked{{end}}><label for="from-later">[[Add the files later||A fájlokat később adom hozzá]]</label></div>
+</fieldset>
+<div class="field if-upload"><label for="file">[[Zip file of the plugin||A plugin zip fájlja]]</label>
+<input id="file" name="file" type="file" accept=".zip,application/zip" aria-describedby="file-hint">
+<p class="hint" id="file-hint">[[The file||Az]] <code>init.lua</code> [[must be at the top level of the zip or in the only folder there. The zip can have at most 32 MB.||a zip legfelső szintjén vagy az ott lévő egyetlen mappában legyen. A zip legfeljebb 32 MB lehet.]]</p></div>
+{{if .Data.Names}}<p class="if-folder">[[The name must match what is in the folder. Not in the project yet:||A névnek egyeznie kell azzal, ami a mappában van. Még nincs a projektben:]] {{range $i, $n := .Data.Names}}{{if $i}}, {{end}}<code>{{$n}}</code>{{end}}.</p>{{end}}
+<p class="if-later">[[The plugin is added with its name only, switched off; you add its files on its page.||A plugin csak a nevével, kikapcsolva kerül be; a fájljait az oldalán adod hozzá.]]</p>
+<div class="field if-git"><label for="git">[[Address of the repository||A repó címe]]</label>
+<input id="git" name="git" value="{{.Data.Git}}" maxlength="1000" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="git-hint">
+<p class="hint" id="git-hint">[[It starts with https:// and has no user name or password, for example||A cím https:// kezdetű, felhasználónév és jelszó nélkül, például]] <code>https://gitlab.example/acme/tools.git</code>.{{if .Data.Hosts}} [[Allowed hosts:||Engedélyezett hosztok:]] {{range $i, $h := .Data.Hosts}}{{if $i}}, {{end}}<code>{{$h}}</code>{{end}}.{{end}}</p></div>
+<div class="field if-git"><label for="ref">[[Branch, tag or commit||Ág, címke vagy commit]]</label>
+<input id="ref" name="ref" value="{{.Data.Ref}}" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="ref-hint">
+<p class="hint" id="ref-hint">[[If left empty, the default branch of the repository.||Ha üresen hagyod, a repó alapértelmezett ága.]]</p></div>
+<div class="field if-git"><label for="subdir">[[Folder in the repository||Mappa a repón belül]]</label>
+<input id="subdir" name="subdir" value="{{.Data.Subdir}}" maxlength="500" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="subdir-hint">
+<p class="hint" id="subdir-hint">[[The one that has||Amelyikben az]] <code>init.lua</code>[[, for example|| van, például]] <code>tools/logs</code>[[. If left empty, the root of the repository.||. Ha üresen hagyod, a repó gyökere.]]</p></div>
+<div class="field if-git"><label for="git-token">[[Access token, for a private repository||Hozzáférési token, privát repóhoz]]</label>
+<input id="git-token" name="git-token" type="password" maxlength="8192" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="git-token-hint">
+<p class="hint" id="git-token-hint">{{template "git-token-hint"}} [[Leave it empty for a public repository.||Nyilvános repóhoz hagyd üresen.]]</p></div>
+<div class="field if-git"><label for="git-user">[[User name of the access token||A hozzáférési token felhasználóneve]]</label>
+<input id="git-user" name="git-user" value="{{.Data.User}}" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="git-user-hint">
+<p class="hint" id="git-user-hint">{{template "git-user-hint"}}</p></div>
+<p class="warn">{{template "plugin-warning"}}</p>
+<div class="actions"><button type="submit" class="primary">[[Add plugin||Plugin felvétele]]</button> <a class="button" href="{{.Data.Cancel}}">[[Cancel||Mégse]]</a></div>
+</form>
+<details class="fold"{{if .Data.Pasted}} open{{end}}><summary>[[Add with a finished JSON block||Felvétel kész JSON blokkal]]</summary>
+<p>[[If you already have the plugin's block, for example from another project, you can paste it here as a whole. Install its files afterwards on the page of the plugin.||Ha már megvan a plugin blokkja, például egy másik projektből, itt egyben beillesztheted. A fájljait utána, a plugin oldalán telepítheted.]]</p>
+{{template "plugin-block" .}}</details>{{end}}{{end}}

@@ -1,0 +1,30 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "kind"}}{{template "split" .Data.List}}{{end}}
+{{define "list"}}{{template "list-column" .Data.List}}{{end}}
+{{define "content"}}{{with .Data}}<div class="head">
+<div><h1>{{.Head.Project.Name}}</h1>
+<p class="muted">{{if .Head.LinkGroup}}<a href="/groups/{{.Head.Group.ID}}">{{.Head.Group.Name}}</a>{{else}}{{.Head.Group.Name}}{{end}}[[, your role:||, a te szereped]] {{.Role}}</p></div>
+<div class="actions">{{if .Status.Admin}}<a class="button" href="/projects/{{.Head.Project.ID}}/download">[[Download||Letöltés]]</a>
+{{end}}<a class="button primary" href="/projects/{{.Head.Project.ID}}/sources">[[Open sources||Források megnyitása]]</a></div>
+</div>
+<dl class="facts">
+<div><dt>[[ID||Azonosító]]</dt><dd>{{.Head.Project.ID}}</dd></div>
+<div><dt>[[Serving||Kiszolgálás]]</dt><dd>{{template "status" .Status}}{{if .Status.Error}}<p>{{.Status.Error}}</p>{{end}}</dd></div>
+<div><dt>[[Contents||Tartalom]]</dt><dd>{{.Status.Contents}}</dd></div>
+</dl>
+{{if .Status.Issues}}<section aria-labelledby="issues-title">
+<h2 id="issues-title">[[Settings that have no effect||Ami a beállításokból nem hat]]</h2>
+<ul class="issues">
+{{range .Status.Issues}}<li>{{if .ID}}<b>{{.ID}}</b>: {{end}}{{.Msg}}</li>
+{{end}}</ul>
+</section>{{end}}
+<section id="connect" aria-labelledby="connect-title">
+<h2 id="connect-title">[[Connect||Bekötés]]</h2>
+<p>[[Create a||Hozz létre egy]] <a href="/tokens">[[token||tokent]]</a>[[, and write it into the command in place of||, és írd a parancsba az]] <code>mlv_…</code>[[. When you create the token, you also get the finished command.|| helyére. A token létrehozásakor a kész parancsot is megkapod.]]</p>
+{{template "copy" (snippet "Claude Code" .Connect.Command)}}
+{{template "command-scope" .Connect}}
+{{template "copy" (snippet "[[MCP address for other clients||MCP-cím más kliensekhez]]" .Connect.URL)}}
+{{template "copy" (snippet "[[Shared setup of a repository||Egy repó közös beállítása]]" .Connect.Shared)}}
+<p class="muted">[[If the team works in one repository, it is enough to save this once in the root of the repository as||Ha a csapat egy repóban dolgozik, elég egyszer elmenteni ezt a repó gyökerébe]] <code>.mcp.json</code>[[. Everybody uses their own token, from the environment variable|| néven. Mindenki a saját tokenjét használja, a]] <code>MCPLOGVIEW_TOKEN</code>[[; one token works for all projects of its owner. Never put the token itself into the repository.|| környezeti változóból; egy token a tulajdonosa összes projektjéhez jó. Magát a tokent soha ne tedd a repóba.]]</p>
+</section>{{end}}{{end}}

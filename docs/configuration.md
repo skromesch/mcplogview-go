@@ -21,11 +21,13 @@ A path given explicitly (1, 2) that does not exist is an error, not a silent fal
 
 ## Paths
 
-- **Relative paths** in a config (`logging.path`, `skillsDir`, local source `path`, `identityFile`,
-  `httpsKey`, `httpsCert`) are resolved against **the directory of the config file**, not the directory you
+- **Relative paths** in a config (`logging.path`, `skillsDir`, local source `path`, `identityFile`, `httpsKey`, `httpsCert`,
+  `pluginDirs`, and of a plugin `path`, `fs.roots`, `tokenFile` and `caFile`) are resolved against
+  **the directory of the config file**, not the directory you
   started the program in. `~/` is expanded.
 - **Remote paths** (the `path` of an `ssh` source) are used as written.
-- Edit commands store local paths as absolute paths.
+- Edit commands store local paths as absolute paths; `~/` stays as it is.
+- If the config file is a symlink, edit commands and the wizard write the file it points to.
 
 ## Minimal config
 
@@ -107,14 +109,15 @@ How agents reach the server. The default is stdio: each agent starts its own pro
 | `mode` | `stdio` | `stdio`, `http` (Streamable HTTP) or `https-dev` (HTTPS) |
 | `host` | `127.0.0.1` | Listen address for http modes. `0.0.0.0` = all interfaces |
 | `port` | `3333` | Listen port (1-65535) |
-| `path` | `/mcp` | URL path of the endpoint |
+| `path` | `/mcp` | URL path of the endpoint; starts with `/`, without spaces, `{}`, `?` or `#` |
 | `authToken` | none | Bearer token required on every HTTP request (min. 16 chars). Overridden by `$MCPLOGVIEW_TOKEN` |
 | `allowedOrigins` | none | Extra browser origins allowed without a token; `"*"` allows any |
-| `allowNoAuth` | `false` | Permit listening on a non-loopback address without a token |
+| `allowNoAuth` | `false` | Permit listening on a non-loopback address without a token. Only counts when the server is started without one |
 | `httpsKey`, `httpsCert` | none | PEM files for `https-dev`. If both are set they are used; otherwise (or if they cannot be loaded) a self-signed certificate is generated |
 
 See [HTTP mode](http-mode.md) for how these fit together. A config with an `authToken` is written with
-`0600` permissions. Changes to `transport` need a restart of a running server.
+`0600` permissions. A running server takes a new `authToken` without a restart (unless
+`$MCPLOGVIEW_TOKEN` is set); other changes to `transport` need one.
 
 ## `logging`
 
@@ -141,8 +144,10 @@ the config file. See [Using it with agents](using-with-agents.md#skills-per-sour
 
 Optional [Lua plugins](plugins.md). `pluginDirs` lists the directories searched for `<name>.lua` or
 `<name>/init.lua` (default `["plugins"]`, next to the config file). `plugins` is an array of
-`{ "name", "enabled", "allow", "ssh", "fs", "timeoutSeconds", "opts" }` entries; `allow` grants the `ssh`
-and/or `fs` capability, each with its own block. Example: [`examples/plugins.json`](examples/plugins.json).
+entries with the keys `name`, `enabled`, `description`, `allow`, `ssh`, `fs`, `http`, `timeoutSeconds`, `instances` and
+`opts`; `allow` grants the `ssh`, `fs` and/or `http` capability, each with its own block. For `mcplogview plugin sync` an
+entry also says where the plugin comes from: `git`, with `ref` and `subdir`, or `path`.
+Example: [`examples/plugins.json`](examples/plugins.json).
 Every key, default and validation rule is in [Lua plugins](plugins.md#configuration). Plugin changes are
 applied by a running server like source changes.
 
@@ -152,5 +157,5 @@ A running server re-reads the file every couple of seconds and applies changes t
 without a restart or dropping connections (this is how [switching sources on and off](sources.md#switching-sources-on-and-off)
 works for a central instance). A file that does not parse is logged to the self-log and ignored: the
 previous sources stay active. A change to `pluginDirs` or `plugins` reloads the plugin host; edits to
-plugin *files* are not watched (see [Lua plugins](plugins.md#known-limitations)). `transport` and `logging` changes need a restart; the self-log notes when
-you changed them.
+plugin *files* are not watched (see [Lua plugins](plugins.md#known-limitations)). Changes to `transport`, except
+`authToken`, and to `logging` need a restart; the self-log notes when you changed them.

@@ -16,11 +16,34 @@ import (
 // localRun executes a POSIX shell script on this machine. Replaced in tests.
 var localRun = func(ctx context.Context, script string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "sh", "-c", script)
+	OwnGroup(cmd) // a docker command that hangs must end, too
+	return output(cmd)
+}
+
+// PipeDelay is how long to wait for the output of a command that has ended: a
+// process it left behind (a ControlPersist master, a killed shell's child) can
+// keep the pipes open.
+const PipeDelay = 2 * time.Second
+
+// Ended returns the error of a finished command without exec.ErrWaitDelay: that
+// one only says that a process left behind kept a pipe open after the command
+// itself had succeeded.
+func Ended(err error) error {
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return nil
+	}
+	return err
+}
+
+// output runs cmd and returns its stdout, also when it fails.
+func output(cmd *exec.Cmd) ([]byte, error) {
+	cmd.WaitDelay = PipeDelay
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
-	if err != nil && strings.TrimSpace(stderr.String()) != "" {
-		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	err = Ended(err)
+	if msg := strings.TrimSpace(stderr.String()); err != nil && msg != "" {
+		err = fmt.Errorf("%w: %s", err, msg)
 	}
 	return out, err
 }
@@ -32,7 +55,7 @@ func RunScript(ctx context.Context, src config.Source, script string) ([]byte, e
 	ctx, cancel := context.WithTimeout(ctx, sshTimeout)
 	defer cancel()
 	if src.Host != "" {
-		return sshRun(ctx, BuildSSHArgs(src, "sh -lc "+shellQuote(script)))
+		return runRemote(ctx, src, script)
 	}
 	return localRun(ctx, script)
 }
@@ -46,14 +69,15 @@ const maxStderrBytes = 64 << 10
 // streamRun runs name with args, streaming stdout into the given writer.
 // Replaced in tests.
 var streamRun = func(ctx context.Context, name string, args []string, stdout io.Writer) error {
-	cmd := exec.CommandContext(ctx, name, args...)
+	return runStreaming(exec.CommandContext(ctx, name, args...), stdout)
+}
+
+func runStreaming(cmd *exec.Cmd, stdout io.Writer) error {
 	stderr := &discardExcess{limit: maxStderrBytes}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	// Once ssh is killed, don't wait forever for a grandchild that still
-	// holds the pipes open.
-	cmd.WaitDelay = 2 * time.Second
-	err := cmd.Run()
+	cmd.WaitDelay = PipeDelay
+	err := Ended(cmd.Run())
 	if msg := strings.TrimSpace(stderr.buf.String()); err != nil && msg != "" {
 		err = fmt.Errorf("%w: %s", err, msg)
 	}
@@ -91,13 +115,17 @@ func (w *capWriter) Write(p []byte) (int, error) {
 	room := w.limit - int64(w.buf.Len())
 	if int64(len(p)) > room {
 		w.buf.Write(p[:room])
-		w.over = true
-		if w.cancel != nil {
-			w.cancel()
-		}
+		w.overflow()
 		return int(room), ErrOutputTooLarge
 	}
 	return w.buf.Write(p)
+}
+
+func (w *capWriter) overflow() {
+	w.over = true
+	if w.cancel != nil {
+		w.cancel()
+	}
 }
 
 // RunScriptLimit is RunScript with stdout bounded to limit bytes while it
@@ -106,12 +134,13 @@ func (w *capWriter) Write(p []byte) (int, error) {
 func RunScriptLimit(ctx context.Context, src config.Source, script string, limit int64) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, sshTimeout)
 	defer cancel()
-	name, args := "sh", []string{"-c", script}
-	if src.Host != "" {
-		name, args = "ssh", BuildSSHArgs(src, "sh -lc "+shellQuote(script))
-	}
 	out := &capWriter{limit: limit, cancel: cancel}
-	err := streamRun(ctx, name, args, out)
+	var err error
+	if src.Host != "" {
+		err = streamRemote(ctx, src, script, out)
+	} else {
+		err = streamRun(ctx, "sh", []string{"-c", script}, out)
+	}
 	if out.over {
 		return nil, ErrOutputTooLarge
 	}

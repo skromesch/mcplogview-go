@@ -1,0 +1,60 @@
+{{define "project"}}{{template "project-nav" .Data.Head}}{{end}}
+{{define "here"}}{{template "project-here" .Data.Head}}{{end}}
+{{define "where"}}{{template "project-where" .Data.Head}}{{end}}
+{{define "used-by"}}{{range $i, $u := .}}{{if $i}}, {{end}}{{$u}}{{end}}{{end}}
+{{define "hosts"}}<table class="table stack">
+<thead><tr><th>[[Server||Szerver]]</th><th>[[Approved key||Jóváhagyott kulcs]]</th></tr></thead>
+<tbody>
+{{range .}}<tr><td data-label="[[Server||Szerver]]"><code>{{.Host}}:{{.Port}}</code></td><td data-label="[[Approved key||Jóváhagyott kulcs]]">{{range .Keys}}<div>{{.Type}} <code>{{.Fingerprint}}</code></div>{{else}}<span class="warn">[[none yet||még nincs]]</span>{{end}}</td></tr>
+{{end}}</tbody>
+</table>{{end}}
+{{define "content"}}{{$csrf := .CSRF}}{{$base := printf "/projects/%s/keys" .Data.Head.Project.ID}}<h1>[[SSH keys||SSH kulcsok]]</h1>
+<p>[[The hub logs in to the project's servers with these keys. The private key stays in the hub and cannot be viewed again. On the server, add the public key to the user's||Ezekkel a kulcsokkal lép be a hub a projekt szervereire. A privát kulcs a hubon marad, többé nem nézhető meg. A nyilvános kulcsot a szerveren a felhasználó]] <code>~/.ssh/authorized_keys</code> [[file.||fájljába kell felvenni.]]</p>
+{{if .Data.KeysError}}<p class="notice bad">{{.Data.KeysError}}</p>{{end}}
+{{range .Data.Keys}}<article class="key">
+<div class="head"><div><h2>{{.Name}}</h2>
+{{if .Type}}<p class="muted">{{.Type}} <code>{{.Fingerprint}}</code></p>{{end}}</div>
+<div class="actions"><form method="post" action="{{$base}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="name" value="{{.Name}}"><button type="submit" class="danger" aria-label="[[Delete:||Törlés:]] {{.Name}}"{{if .UsedBy}} disabled{{end}}>[[Delete||Törlés]]</button></form></div></div>
+{{if .Type}}{{template "copy" (snippet "[[Public key||Nyilvános kulcs]]" .PublicKey)}}{{else}}<p class="warn">[[This file is not a usable private SSH key.||Ez a fájl nem használható privát SSH kulcs.]]</p>{{end}}
+{{if gt (len .UsedBy) 10}}<details class="muted"><summary>{{len .UsedBy}} [[sources or plugins use it, so it cannot be deleted||forrás vagy plugin használja, ezért nem törölhető]]</summary>{{template "used-by" .UsedBy}}</details>
+{{else if .UsedBy}}<p class="muted">[[It cannot be deleted because it is used by:||Nem törölhető, mert használja:]] {{template "used-by" .UsedBy}}</p>
+{{else}}<p class="muted">[[No source or plugin uses it.||Egyetlen forrás vagy plugin sem használja.]]</p>{{end}}
+</article>
+{{else}}{{if not .Data.KeysError}}<p class="muted">[[There are no keys yet.||Még nincs kulcs.]]</p>{{end}}{{end}}
+<section aria-labelledby="generate-title">
+<h2 id="generate-title">[[New key pair||Új kulcspár]]</h2>
+<p>[[The hub makes an ed25519 key pair, so the private key never travels.||A hub készít egy ed25519 kulcspárt, így a privát kulcs sosem utazik.]]</p>
+<form method="post" action="{{$base}}/generate" class="fields">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="field"><label for="generate-name">[[Name||Név]]</label>
+<input id="generate-name" name="name" value="{{.Data.Generate}}" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+<div class="actions"><button type="submit" class="primary">[[Generate key pair||Kulcspár készítése]]</button></div>
+</form>
+</section>
+<section aria-labelledby="add-title">
+<h2 id="add-title">[[Upload an existing key||Meglévő kulcs feltöltése]]</h2>
+<form method="post" action="{{$base}}" enctype="multipart/form-data" class="fields">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="field"><label for="add-name">[[Name||Név]]</label>
+<input id="add-name" name="name" value="{{.Data.Name}}" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+<div class="field"><label for="file">[[Private key from a file||Privát kulcs fájlból]]</label>
+<input id="file" name="file" type="file"></div>
+<div class="field"><label for="key">[[or pasted||vagy beillesztve]]</label>
+<textarea id="key" name="key" class="mono" rows="4" autocomplete="off" spellcheck="false" aria-describedby="key-hint"></textarea>
+<p class="hint" id="key-hint">[[A key protected by a passphrase cannot be used.||Jelszóval védett kulcs nem használható.]]</p></div>
+<div class="actions"><button type="submit">[[Upload key||Kulcs feltöltése]]</button></div>
+</form>
+</section>
+<section aria-labelledby="hosts-title">
+<h2 id="hosts-title">[[Servers of the sources||A források szerverei]]</h2>
+<p>[[You approve the key of a server at the first check of the source. Until then the hub does not connect to it.||Egy szerver kulcsát a forrás első ellenőrzésekor lehet jóváhagyni. Amíg ez nem történt meg, a hub nem csatlakozik hozzá.]]</p>
+{{if .Data.HostError}}<p class="notice bad">{{.Data.HostError}}</p>{{end}}
+{{if .Data.Hosts}}{{template "hosts" .Data.Hosts}}{{else}}<p class="muted">[[There are no remote sources.||Nincs távoli forrás.]]</p>{{end}}
+</section>
+{{if or .Data.Others .Data.Hidden}}<section aria-labelledby="others-title">
+<h2 id="others-title">[[Other approved servers||További jóváhagyott szerverek]]</h2>
+<p>[[These belong to none of the present sources. They were approved for a plugin, added by a plugin at its first connection, left from an earlier source, or came with the import of the project.||Ezek egyik mostani forráshoz sem tartoznak. Pluginhez hagyták jóvá őket, egy plugin az első kapcsolatkor maga vette fel, egy korábbi forrásból maradtak meg, vagy a projekt importjával érkeztek.]]</p>
+{{if .Data.Others}}{{template "hosts" .Data.Others}}{{end}}
+{{if .Data.MaxOthers}}<p class="muted">[[Only the first||Csak az első]] {{.Data.MaxOthers}} [[{{if eq .Data.MaxOthers 1}}is{{else}}are{{end}} shown.||látszik.]]</p>{{end}}
+{{if .Data.Hidden}}<p class="muted">[[The known_hosts file has||A known_hosts fájl]] {{.Data.Hidden}} [[more {{if eq .Data.Hidden 1}}line that cannot be shown here, because it has{{else}}lines that cannot be shown here, because they have{{end}} a hashed name, a pattern (* or ?) or a marker. A system administrator can look at {{if eq .Data.Hidden 1}}it{{else}}them{{end}} on the server.||további sora itt nem jeleníthető meg, mert kivonatolt (hash) nevet, mintát (* vagy ?) vagy külön jelölést tartalmaz. Ezeket egy rendszeradmin nézheti meg a szerveren.]]</p>{{end}}
+</section>{{end}}{{end}}

@@ -1,0 +1,9 @@
+{{define "content"}}<h1>[[Audit log||Napló]]</h1>
+<form method="get" action="/audit" class="fields">
+<div class="field"><label for="project">[[Project||Projekt]]</label>
+<div class="with-button"><input id="project" name="project" value="{{.Data.Filter}}" list="project-ids" placeholder="[[all||mind]]" autocomplete="off">
+<button type="submit">[[Filter||Szűrés]]</button>
+{{if .Data.Filter}}<a class="button" href="/audit">[[All projects||Minden projekt]]</a>{{end}}</div></div>
+<datalist id="project-ids">{{range .Data.Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</datalist>
+</form>
+{{template "audit" .Data.Audit}}{{end}}

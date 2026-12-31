@@ -1,0 +1,11 @@
+{{define "listing"}}<div class="listing">
+{{if .Msg}}<p class="bad">{{.Msg}}</p>{{if .Detail}}<pre class="code">{{.Detail}}</pre>{{end}}{{end}}
+{{if .Dir}}<code>{{.Dir}}</code>{{end}}
+<ul>
+{{if .HasUp}}<li><button type="button" class="dir" data-dir="{{.Up}}">[[.. (one level up)||.. (egy szinttel feljebb)]]</button></li>{{end}}
+{{range .Entries}}<li>{{if .IsDir}}<button type="button" class="dir" data-dir="{{.Path}}">{{.Name}}/</button>{{else}}<button type="button" data-file="{{.Path}}">{{.Name}}</button>{{end}}</li>
+{{end}}</ul>
+{{if and .Dir (not .Msg) (not .Entries)}}<p class="muted">[[The folder is empty.||A mappa üres.]]</p>{{end}}
+{{if .Cut}}<p class="muted">[[Only the first||Csak az első]] {{.Cut}} [[{{if eq .Cut 1}}name is{{else}}names are{{end}} shown. You can also type the path.||név látszik. Az útvonalat be is írhatod.]]</p>{{end}}
+{{if .Hidden}}<p class="muted">{{.Hidden}} [[{{if eq .Hidden 1}}name has{{else}}names have{{end}} a character that cannot be shown.||név olyan karaktert tartalmaz, amely nem jeleníthető meg.]]</p>{{end}}
+</div>{{end}}

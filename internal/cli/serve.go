@@ -39,6 +39,12 @@ func runServe(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "mcplogview:", err)
 		return 1
 	}
+	// Before the file is read: loading the plugins can take long, and a change
+	// made meanwhile must not be missed.
+	var before os.FileInfo
+	if p, _, err := config.Resolve(*configPath, os.Getenv, cwd); err == nil && p != "" {
+		before, _ = os.Stat(p)
+	}
 	cfg, path, origin, err := config.LoadEffective(*configPath, os.Getenv, cwd)
 	if err != nil {
 		fmt.Fprintln(stderr, "mcplogview:", err)
@@ -62,6 +68,9 @@ func runServe(args []string, stderr io.Writer) int {
 	}
 	logger.Info("build " + buildinfo.String())
 
+	for _, warning := range pluginWarnings(cfg, nil, true) {
+		logger.Info(warning)
+	}
 	rt := server.NewRuntime(cfg, logger)
 	srv := server.New(rt)
 	logger.Info(fmt.Sprintf("server initialized with %d sources (%d enabled)", len(cfg.Sources), len(cfg.EnabledSources())))
@@ -70,7 +79,7 @@ func runServe(args []string, stderr io.Writer) int {
 	defer stop()
 
 	if path != "" {
-		go server.WatchConfig(ctx, rt, path, 2*time.Second)
+		go server.WatchConfig(ctx, rt, path, before, 2*time.Second)
 	}
 
 	if cfg.Transport.Mode == config.TransportStdio {

@@ -1,0 +1,117 @@
+{{define "languages"}}{{if .Here}}<form method="post" action="/language" class="languages" aria-label="[[Language||Nyelv]]"><input type="hidden" name="next" value="{{.Here}}">
+{{range .Languages}}{{if .On}}<span lang="{{.Code}}" aria-current="true">{{.Name}}</span>{{else}}<button type="submit" name="lang" value="{{.Code}}" lang="{{.Code}}">{{.Name}}</button>{{end}}
+{{end}}</form>{{end}}{{end}}
+
+{{define "project-nav"}}<nav aria-labelledby="rail-project">
+<a class="rail-title" id="rail-project" href="/projects/{{.Project.ID}}">{{.Project.Name}}</a>
+{{range .Tabs}}<a href="{{.URL}}"{{if .Current}} class="on" aria-current="page"{{end}}>{{.Label}}</a>
+{{end}}</nav>{{end}}
+
+{{define "project-here"}}<a class="rail-here" href="/projects/{{.Project.ID}}">{{.Project.Name}}</a>{{end}}
+
+{{define "project-where"}}<p class="where">{{.Group.Name}} / <a href="/projects/{{.Project.ID}}">{{.Project.Name}}</a></p>{{end}}
+
+{{define "split"}}split{{if .Picked}} picked{{end}}{{end}}
+
+{{define "list-column"}}<div class="list">
+<div class="list-head">
+<div class="list-title">{{if .Picked}}<h2>{{.Title}}</h2>{{else}}<h1>{{.Title}}</h1>{{end}}{{if .New}}<a class="button{{if not .Picked}} primary{{end}}" href="{{.New}}">{{.NewLabel}}</a>{{end}}</div>
+{{if .Total}}<form method="get" action="{{.Action}}" role="search" class="filter" data-filter data-base="{{.Base}}">
+{{range .Keep}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+<label class="hide" for="q">{{.Find}}</label>
+<input id="q" name="q" type="search" value="{{.Q}}" placeholder="{{.Find}}" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false">
+<noscript><button type="submit">[[Filter||Szűrés]]</button></noscript>
+</form>{{end}}
+</div>
+<div class="list-body">
+{{range $n, $g := .Groups}}<div class="group"{{if .Hidden}} hidden{{end}}>
+{{if .Name}}<p class="group-title"><span id="group-{{$n}}">{{.Name}}</span>{{if .URL}} <span class="group-links">{{if .New}}<a href="{{.New}}" aria-label="{{$.NewLabel}}: {{.Name}}">{{$.NewLabel}}</a> {{end}}<a href="{{.URL}}" aria-label="[[Manage group:||Csoport kezelése:]] {{.Name}}">[[Manage||Kezelés]]</a></span>{{else if .Items}} <span data-count>{{.Found}}</span>{{end}}</p>{{end}}
+{{if .Items}}<ul role="list"{{if .Name}} aria-labelledby="group-{{$n}}"{{end}}>
+{{range .Items}}<li{{if .On}} class="on"{{end}}{{if .Hidden}} hidden{{end}}><a class="item" href="{{.URL}}"{{if .On}} aria-current="true"{{end}} data-text="{{.Text}}">{{if .Dot}}<span class="dot {{.Dot}}"></span>{{end}}<span class="item-name">{{if .Pre}}<span class="pre">{{.Pre}}</span>{{end}}<b>{{.Name}}</b>{{if .Sub}}<span class="item-sub">{{.Sub}}</span>{{end}}{{if .State}}<span class="hide">, {{.State}}</span>{{end}}</span>{{if .Note}}<span class="item-note">{{.Note}}</span>{{end}}</a></li>
+{{end}}</ul>{{else if .Empty}}<p class="group-empty">{{.Empty}}</p>{{end}}
+</div>
+{{end}}{{if not .Total}}{{if .Empty}}<p class="group-empty">{{.Empty}}</p>{{end}}{{else}}<p class="group-empty" data-none role="status"{{if .Found}} hidden{{end}}>[[No matches.||Nincs találat.]] <a href="{{.Base}}">[[Clear filter||Szűrés törlése]]</a></p>{{end}}
+</div>
+</div>
+{{if .Picked}}<p class="back"><a href="{{.Back}}">[[Back to the list||Vissza a listához]]</a></p>{{end}}{{end}}
+
+{{define "stay"}}<input type="hidden" name="stay" value="1">{{if .Q}}<input type="hidden" name="q" value="{{.Q}}">{{end}}{{end}}
+
+{{define "status"}}<span class="status {{.Class}}">{{.Text}}</span>{{end}}
+
+{{define "copy"}}<div class="copy"><div class="copy-head"><h3>{{.Title}}</h3><button type="button" data-copy hidden aria-label="[[Copy:||Másolás:]] {{.Title}}">[[Copy||Másolás]]</button></div>
+<pre class="code" tabindex="0" role="region" aria-label="{{.Title}}">{{.Text}}</pre></div>{{end}}
+
+{{define "command-scope"}}<p class="hint">[[The command applies to the folder in which you run it, and in a git repository to the whole repository. For all your folders, add||A parancs abban a mappában érvényes, amelyikben lefuttatod, git repóban az egész repóban. Ha minden mappádban kell, tedd a]] <code>--scope user</code> [[after||kapcsolót a]] <code>claude mcp add</code>[[. To take the project out again, run this in the same folder:|| után. Így veheted ki újra a projektet, ugyanabban a mappában:]] <code>claude mcp remove {{.ID}}</code></p>{{end}}
+
+{{define "members"}}{{$csrf := .CSRF}}{{with .Data.Members}}{{$m := .}}
+<section aria-labelledby="members-title">
+<h2 id="members-title">{{if .Main}}[[Who has a role||Akiknek szerepük van]]{{else}}[[Members||Tagok]]{{end}}</h2>
+{{if .Rows}}<table class="table stack">
+<thead><tr><th>[[Who||Kinek]]</th><th>[[Provider||Szolgáltató]]</th><th>[[Role||Szerep]]</th><th><span class="hide">[[Action||Művelet]]</span></th></tr></thead>
+<tbody>
+{{range .Rows}}<tr>
+<td data-label="[[Who||Kinek]]"><b>{{.Value}}</b> <span class="muted">{{.Kind}}</span>{{if .Note}}<div class="warn">{{.Note}}</div>{{end}}</td>
+<td data-label="[[Provider||Szolgáltató]]">{{.Provider}}</td>
+<td data-label="[[Role||Szerep]]">{{.Role}}</td>
+<td class="act">{{if .Inherited}}<span class="muted">[[inherited from the group||a csoporttól örökölt]]</span>{{else}}<form method="post" action="{{$m.Action}}/{{.ID}}/delete"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="small danger" aria-label="[[Remove:||Eltávolítás:]] {{.Value}}, {{.Role}}">[[Remove||Eltávolítás]]</button></form>{{end}}</td>
+</tr>
+{{end}}</tbody>
+</table>{{else}}<p class="muted">[[There are no members yet. System administrators can reach everything anyway.||Még nincs tag. A rendszeradminok így is mindent elérnek.]]</p>{{end}}
+</section>
+<section aria-labelledby="member-new">
+<h2 id="member-new">[[New member||Új tag]]</h2>
+{{if .Providers}}<form method="post" action="{{.Action}}" class="fields">
+<input type="hidden" name="csrf" value="{{$csrf}}">
+<div class="field"><label for="kind">[[Who you are adding||Kit adsz meg]]</label>
+<select id="kind" name="kind">
+<option value="email"{{if eq (.Form.Get "kind") "email"}} selected{{end}}>[[a person, by e-mail address||egy embert, az e-mail-címével]]</option>
+<option value="idpgroup"{{if eq (.Form.Get "kind") "idpgroup"}} selected{{end}}>[[a company group||egy céges csoportot]]</option>
+</select></div>
+<div class="field"><label for="provider">[[Provider||Szolgáltató]]</label>
+<select id="provider" name="provider">
+{{range .Providers}}<option value="{{.ID}}"{{if eq .ID ($m.Form.Get "provider")}} selected{{end}}>{{.Label}}</option>
+{{end}}</select></div>
+<div class="field"><label for="value">[[E-mail address or company group||E-mail-cím vagy céges csoport]]</label>
+<input id="value" name="value" value="{{.Form.Get "value"}}" required maxlength="320" autocomplete="off" aria-describedby="value-hint">
+<p class="hint" id="value-hint">[[For a group, enter what the provider sends: the path for GitLab, the object ID for Entra.||Csoportnál azt írd be, amit a szolgáltató küld: GitLabnál az útvonalat, Entránál az objektumazonosítót.]]</p></div>
+<div class="field"><label for="role">[[Role||Szerep]]</label>
+<select id="role" name="role">
+<option value="reader"{{if eq (.Form.Get "role") "reader"}} selected{{end}}>[[reader||olvasó]]</option>
+<option value="admin"{{if eq (.Form.Get "role") "admin"}} selected{{end}}>[[project administrator||projektadmin]]</option>
+</select></div>
+<div class="actions"><button type="submit"{{if .Main}} class="primary"{{end}}>[[Add member||Tag felvétele]]</button></div>
+</form>{{else}}<p class="muted">[[No company sign-in is configured, so no member can be added.||Nincs beállított céges belépés, ezért nem vehető fel tag.]]</p>{{end}}
+</section>{{end}}{{end}}
+
+{{define "audit"}}{{$all := .All}}{{if .Rows}}<table class="table stack log">
+<thead><tr><th>[[Time||Idő]]</th><th>[[Who||Ki]]</th><th>Token</th>{{if $all}}<th>[[Project||Projekt]]</th>{{end}}<th>[[Action||Művelet]]</th><th>[[Source||Forrás]]</th><th>[[Result||Eredmény]]</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr>
+<td data-label="[[Time||Idő]]" class="time">{{time .Time}}</td>
+<td data-label="[[Who||Ki]]">{{or .Who "–"}}</td>
+<td data-label="Token">{{or .Token "–"}}</td>
+{{if $all}}<td data-label="[[Project||Projekt]]">{{or .Project "–"}}</td>{{end}}
+<td data-label="[[Action||Művelet]]">{{.Action}}{{if .Args}}<details><summary>[[Details||Részletek]]</summary><pre class="code">{{.Args}}</pre></details>{{end}}</td>
+<td data-label="[[Source||Forrás]]">{{or .Source "–"}}</td>
+<td data-label="[[Result||Eredmény]]">{{or .Result "–"}}</td>
+</tr>
+{{end}}</tbody>
+</table>{{else}}<p class="muted">[[There are no entries.||Nincs bejegyzés.]]</p>{{end}}
+{{if or .Older .Newest}}<nav class="pager" aria-label="[[Pages||Lapozás]]">{{if .Newest}}<a class="button" href="{{.Newest}}">[[Newest||Legújabbak]]</a>{{end}}{{if .Older}}<a class="button" href="{{.Older}}">[[Older||Régebbiek]]</a>{{end}}</nav>{{end}}
+<p class="muted">[[Where there is a token, an MCP client called the tool; the other rows happened in the hub.||Ahol van token, ott egy MCP-kliens hívta a toolt; a többi sor a hubon történt.]]</p>{{end}}
+
+{{define "git-token-hint"}}[[It only needs to read the repository: in GitLab, a token with the scope||Elég, ha csak olvasni tudja a repót: GitLabban]] <code>read_repository</code>[[; in GitHub, one with the permission||, GitHubon]] <code>Contents: Read-only</code>[[. The hub sends it to the host of this address only and never shows it again.|| jogú token. A hub csak ennek a címnek a hosztjára küldi el, és többé nem mutatja meg.]]{{end}}
+{{define "git-user-hint"}}[[With most tokens it does not matter. For a GitLab deploy token enter the token's own user name.||A legtöbb tokennél mindegy. GitLab deploy tokenhez a token saját felhasználónevét add meg.]]{{end}}
+{{define "plugin-warning"}}[[The plugin runs on the hub's server. Install only one whose contents you have reviewed.||A plugin a hub szerverén fut. Csak olyat telepíts, amelynek a tartalmát átnézted.]]{{end}}
+
+{{define "unsure"}}{{if and .Unsure (not .Broken)}}<p class="notice warn">[[The project is loading or changing, so the list may be incomplete. Reload the page a little later.||A projekt épp betöltődik vagy változik, ezért a lista hiányos lehet. Töltsd újra az oldalt kicsit később.]]</p>{{end}}{{end}}
+
+{{define "plugin-source"}}<div class="head"><div><h1>{{.ID}}</h1>
+<p class="muted">{{.Label}}</p></div></div>
+<dl class="facts">
+<div><dt>[[Provided by the plugin||Melyik plugin adja]]</dt><dd>{{if .PluginURL}}<a href="{{.PluginURL}}">{{.Plugin}}</a>{{else}}{{.Plugin}}{{end}}</dd></div>
+<div><dt>[[Description||Leírás]]</dt><dd class="text">{{or .Description "–"}}</dd></div>
+{{if .Hint}}<div><dt>[[Hint for the analysis||Tipp az elemzéshez]]</dt><dd class="text">{{.Hint}}</dd></div>{{end}}
+</dl>
+<p class="muted">[[The plugin lists the logs below this when an MCP client asks for them, so they do not show here.||A plugin ez alatt sorolja fel a logokat, amikor egy MCP-kliens kéri őket, ezért itt nem látszanak.]]{{if .PluginURL}} [[The plugin provides the source; it cannot be edited or switched off separately.||A forrást a plugin adja, külön nem lehet szerkeszteni vagy kikapcsolni.]]{{end}}</p>{{end}}

@@ -9,7 +9,7 @@
 #
 #   deploy/docker/smoke.sh
 #
-# It uses its own compose project and containers and cleans up after itself; it
+# It uses its own compose project, containers and image and cleans up after itself; it
 # never touches your running containers or your .env.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -28,6 +28,8 @@ mkdir -p "$tmp/config" "$tmp/logs" "$tmp/ssh/keys"
 cp deploy/docker/config/mcplogview.json "$tmp/config/"
 cp deploy/docker/logs/app.log "$tmp/logs/"
 
+# The version is also the tag of the image, so an image of yours is not replaced.
+export MCPLOGVIEW_VERSION="$proj"
 export MCPLOGVIEW_TOKEN="$token" MCPLOGVIEW_PORT="$port" MCPLOGVIEW_BIND=127.0.0.1
 # Build with the caller's uid: files in $tmp (config dir, ssh key) are then readable and writable by the
 # container user, which is also the setup docs/docker.md recommends on Linux.
@@ -40,8 +42,10 @@ url="http://127.0.0.1:$port/mcp"
 cleanup() {
   status=$?
   if [ $status -ne 0 ]; then echo "--- container log:"; compose logs --no-color --tail 30 mcplogview 2>&1 || true; fi
+  # First the containers that compose does not know: its network stays while one is in it.
+  docker rm -f -v "$demo" "$sshd" >/dev/null 2>&1 || true
   compose down -v >/dev/null 2>&1 || true
-  docker rm -f "$demo" "$sshd" >/dev/null 2>&1 || true
+  docker image rm "mcplogview:$proj" >/dev/null 2>&1 || true
   rm -rf "$tmp"
   if [ $status -eq 0 ]; then echo "ALL OK"; else echo "FAILED" >&2; fi
   exit $status

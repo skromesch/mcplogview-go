@@ -1,59 +1,66 @@
 # mcplogview
 
-An [MCP](https://modelcontextprotocol.io) server that lets AI agents read your logs: **local files, files on
-remote hosts over SSH, and Docker container logs**. One static binary, set up with an interactive wizard.
+mcplogview lets AI agents such as Claude Code read your logs: **local files, files on other servers over SSH, and Docker
+container logs**. It is an [MCP](https://modelcontextprotocol.io) server. Agents can only read, and only the logs that you
+list.
 
-![mcplogview configure](docs/screenshots/03-wizard-menu-empty.svg)
+![The menu of mcplogview configure, with which you choose the logs](docs/screenshots/03-wizard-menu-empty.svg)
 
-## Install
+## Two ways to use it
+
+| | `mcplogview`, the local program | `mcplogview-hub`, a server for many |
+|---|---|---|
+| For whom | you, on your own machine | a team or company with several projects |
+| What it is | one binary, set up in the terminal | a container with web pages |
+| Who may read | whoever starts it | people with a role in the project, each with a token of their own |
+| Sign-in | none; an optional token over HTTP | GitLab, Microsoft Entra ID or another OpenID Connect provider |
+| SSH keys | yours | those of the project, kept on the server |
+| Start here | [Getting started](docs/getting-started.md) | [Install the hub](docs/hub.md#quick-start), [use the hub](docs/hub-guide.md) |
+
+## The local program
 
 ```bash
 # Linux and macOS: download the release binary (checksum-verified) into ~/.local/bin
 curl -fsSL https://raw.githubusercontent.com/skromesch/mcplogview-go/main/install.sh | sh
 
-brew install --cask skromesch/tap/mcplogview      # Homebrew, once a release is published
+brew install --cask skromesch/tap/mcplogview      # or with Homebrew
 go install github.com/skromesch/mcplogview-go/cmd/mcplogview@latest
 ```
 
-Options of the script (`--version v0.1.0`, `--dir /usr/local/bin`) are in [Getting started](docs/getting-started.md#1-install).
-
-## Quick start
+Then choose a log and connect your agent, in the folder of your project:
 
 ```bash
 cd ~/work/myproject
-mcplogview configure                  # browse to a log file or pick a Docker container
+mcplogview configure                       # browse to a log file or pick a Docker container
 claude mcp add mcplogview -- mcplogview
 ```
 
-Then ask your agent: *"list my logs and show me the recent errors."*
-Details: **[Getting started](docs/getting-started.md)**.
+Ask your agent: *"List my logs and show me the recent errors."* What else it can do is in the [command line
+manual](docs/cli.md).
+
+## The hub
+
+You need Docker with Compose v2.24 or later.
+
+```bash
+git clone https://github.com/skromesch/mcplogview-go && cd mcplogview-go/deploy/hub
+cp .env.example .env && chmod 600 .env
+$EDITOR .env                               # HUB_PUBLIC_URL (http://localhost:8080 for a trial) and a password
+docker compose up -d --build
+```
+
+Open the address and sign in. [The reference](docs/hub.md#quick-start) has the settings, the company sign-in and TLS;
+[Using the hub](docs/hub-guide.md) shows the pages step by step.
 
 ## Documentation
 
-| | |
-|---|---|
-| [Getting started](docs/getting-started.md) | install, first source, connect an agent |
-| [Interactive setup](docs/interactive-setup.md) | `mcplogview configure`, screen by screen |
-| [Configuration reference](docs/configuration.md) | every config key, default and path rule |
-| [Log sources](docs/sources.md) | local files, SSH, Docker; switching sources on and off |
-| [Command reference](docs/cli.md) | all commands, flags, environment variables, exit codes |
-| [HTTP mode](docs/http-mode.md) | one central instance for many agents, with a token |
-| [Running in Docker](docs/docker.md) | `docker compose up` for that instance, hardened, with a Docker-log proxy |
-| [Using it with agents](docs/using-with-agents.md) | the four tools, cursors, per-source skills |
-| [Lua plugins](docs/plugins.md) | sandboxed Lua plugins: custom source trees, tools and hooks |
-| [Troubleshooting](docs/troubleshooting.md) | common errors and fixes |
+[docs/](docs/README.md) has the table of contents, by what you want to do. The most used pages:
 
-## At a glance
-
-- **Sources:** `local` file, `ssh` file, `docker` container (local or on a remote host over SSH).
-- **Switch sources on/off** (`mcplogview disable prod-api`) and a running server picks it up within seconds.
-- **Docker:** `docker compose up -d --build` runs a hardened central instance ([docs](docs/docker.md)).
-- **stdio** by default (each agent starts its own process), or **Streamable HTTP** for one shared instance,
-  protected by a bearer token.
-- **Config lookup:** `--config`, `$LOG_SOURCES_CONFIG`, `./mcplogview.json`, `~/.config/mcplogview/config.json`.
-- **Plugins:** optional, admin-installed Lua plugins add source trees, tools and hooks ([docs](docs/plugins.md)).
-- **Plugin tooling:** `mcplogview plugin sync` installs plugins from git with a lock file, `plugin test` runs their Lua tests ([docs](docs/plugins.md#installing-plugins-from-git)).
-- **Tools for agents:** `list_logs`, `get_log_skill`, `read_log_chunk`, `follow_log`.
+- [Command line manual](docs/cli.md) and [Configuration reference](docs/configuration.md)
+- [Using the hub](docs/hub-guide.md) and [Running the hub](docs/hub.md)
+- [Using it with agents](docs/using-with-agents.md): the tools `list_logs`, `get_log_skill`, `read_log_chunk` and `follow_log`
+- [Lua plugins](docs/plugins.md): add log sources and tools of your own
+- [Troubleshooting](docs/troubleshooting.md)
 
 ## Development
 

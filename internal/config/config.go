@@ -6,10 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 // containerName matches Docker container names and IDs. It is deliberately
@@ -56,6 +60,26 @@ func (t Transport) IsLoopback() bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// Addr is the listen address as host:port. An IPv6 host may have brackets.
+func (t Transport) Addr() string {
+	return net.JoinHostPort(strings.Trim(t.Host, "[]"), strconv.Itoa(t.Port))
+}
+
+// CheckURLPath reports whether the server can serve its endpoint at path. It
+// refuses what http.ServeMux reads as something else than a plain path, or
+// panics on.
+func CheckURLPath(p string) error {
+	switch {
+	case !strings.HasPrefix(p, "/"):
+		return fmt.Errorf("the URL path must start with '/' (got %q)", p)
+	case strings.ContainsAny(p, "{}?#") || strings.ContainsFunc(p, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }):
+		return fmt.Errorf("the URL path must not contain spaces or any of {}?# (got %q)", p)
+	case p != "/" && strings.TrimSuffix(p, "/") != path.Clean(p):
+		return fmt.Errorf("the URL path must not contain '//', '/./' or '/../' (got %q)", p)
+	}
+	return nil
+}
+
 // ResolveToken returns the effective HTTP auth token (env wins over config).
 func ResolveToken(configToken string, getenv func(string) string) string {
 	if v := getenv(EnvToken); v != "" {
@@ -94,6 +118,48 @@ type Source struct {
 	// switch set by the plugin ssh capability, not a configured option, so
 	// it is never read from (or written to) JSON.
 	Multiplex bool `json:"-"`
+	// Isolated, KnownHostsFile, MuxDir, Root and Forbidden are internal switches for
+	// embedding programs, never read from JSON. Isolated makes ssh ignore the
+	// user's ssh configuration and use only IdentityFile and KnownHostsFile;
+	// MuxDir replaces the shared control-socket directory (it must be a
+	// logs.PrepareMuxDir result and private to one project; an Isolated source
+	// without one does not multiplex); Root confines a
+	// local source to the files below that directory, which must not be,
+	// contain or lie in the directory Forbidden at the time of the read.
+	Isolated       bool   `json:"-"`
+	KnownHostsFile string `json:"-"`
+	MuxDir         string `json:"-"`
+	Root           string `json:"-"`
+	Forbidden      string `json:"-"`
+}
+
+// notOptionLike refuses a host or user that ssh would read as an option.
+func notOptionLike(s Source) error {
+	if strings.HasPrefix(s.Host, "-") || strings.HasPrefix(s.User, "-") {
+		return errors.New("host and user must not start with '-'")
+	}
+	return nil
+}
+
+var (
+	sshHostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`)
+	sshUserName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9._-]*$`)
+)
+
+// ValidSSHTarget checks that host and user are safe to hand to ssh: a host
+// name or zone-free IP address and a plain user name (empty user allowed).
+// It is stricter than Source.Validate, which only refuses option-like values
+// so that existing configurations keep loading.
+func ValidSSHTarget(host, user string) error {
+	if !sshHostName.MatchString(host) {
+		if a, err := netip.ParseAddr(host); err != nil || a.Zone() != "" {
+			return fmt.Errorf("invalid ssh host %q", host)
+		}
+	}
+	if user != "" && !sshUserName.MatchString(user) {
+		return fmt.Errorf("invalid ssh user %q", user)
+	}
+	return nil
 }
 
 // UnmarshalJSON applies per-source defaults (type=local, ssh port=22).
@@ -132,10 +198,16 @@ func (s Source) Validate() error {
 		if s.Host == "" || s.User == "" || s.IdentityFile == "" {
 			return errors.New("host, user and identityFile are required for ssh sources")
 		}
+		if err := notOptionLike(s); err != nil {
+			return err
+		}
 		if s.Port < 1 || s.Port > 65535 {
 			return fmt.Errorf("port out of range: %d", s.Port)
 		}
 	case SourceDocker:
+		if err := notOptionLike(s); err != nil {
+			return err
+		}
 		if !containerName.MatchString(s.Container) {
 			return fmt.Errorf("invalid container name %q (letters, digits, '_', '.', '-')", s.Container)
 		}
@@ -149,10 +221,14 @@ func (s Source) Validate() error {
 }
 
 type Config struct {
-	Sources   []Source  `json:"sources"`
-	SkillsDir string    `json:"skillsDir"`
-	Transport Transport `json:"transport"`
-	Logging   Logging   `json:"logging"`
+	Sources   []Source `json:"sources"`
+	SkillsDir string   `json:"skillsDir"`
+	// ConfineSkills reads skill files through os.OpenRoot(SkillsDir), so a
+	// source id or a symlink cannot reach files outside that folder. It is an
+	// internal switch for embedding programs, never read from JSON.
+	ConfineSkills bool      `json:"-"`
+	Transport     Transport `json:"transport"`
+	Logging       Logging   `json:"logging"`
 	// PluginDirs are searched for Lua plugins (default: <config dir>/plugins).
 	PluginDirs []string    `json:"pluginDirs"`
 	Plugins    []PluginRef `json:"plugins"`
@@ -274,6 +350,11 @@ func (c *Config) validate() error {
 	if c.Transport.Host == "" || c.Transport.Path == "" {
 		return errors.New("transport.host and transport.path must not be empty")
 	}
+	if c.Transport.Mode != TransportStdio { // stdio does not use it
+		if err := CheckURLPath(c.Transport.Path); err != nil {
+			return fmt.Errorf("transport.path: %w", err)
+		}
+	}
 	if c.Transport.Port < 1 || c.Transport.Port > 65535 {
 		return fmt.Errorf("transport.port out of range: %d", c.Transport.Port)
 	}
@@ -308,6 +389,9 @@ func resolvePathFor(s Source, baseDir string) string {
 	}
 	return resolvePath(baseDir, s.Path)
 }
+
+// ResolvePath makes a path of a config file in baseDir absolute.
+func ResolvePath(baseDir, p string) string { return resolvePath(baseDir, p) }
 
 func resolvePath(baseDir, p string) string {
 	if p == "" {

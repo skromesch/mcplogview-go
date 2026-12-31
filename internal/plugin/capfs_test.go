@@ -204,13 +204,36 @@ func TestFSRootThatIsASymlink(t *testing.T) {
 }
 
 func TestFSInsideHelperWithFilesystemRoot(t *testing.T) {
-	c := newFSCap(config.PluginFS{Roots: []string{string(filepath.Separator)}})
-	if !c.inside(string(filepath.Separator)) || !c.inside(filepath.Join(string(filepath.Separator), "x", "y")) {
+	sep := string(filepath.Separator)
+	all := newFSCap(config.PluginFS{Roots: []string{sep}}).open()
+	defer all.close()
+	if !all.holds(sep) || !all.holds(filepath.Join(sep, "x", "y")) {
 		t.Fatal("filesystem root should contain everything")
 	}
-	c = newFSCap(config.PluginFS{Roots: []string{t.TempDir()}})
-	if c.inside(string(filepath.Separator)) {
+	sub := newFSCap(config.PluginFS{Roots: []string{t.TempDir()}}).open()
+	defer sub.close()
+	if sub.holds(sep) {
 		t.Fatal("/ is not inside a sub-root")
+	}
+}
+
+// A root may also be a single file.
+func TestFSRootThatIsAFile(t *testing.T) {
+	root, _ := fsFixture(t)
+	alias := filepath.Join(root, "alias")
+	if err := os.Symlink("a.log", alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{filepath.Join(root, "a.log"), alias} {
+		tl := fsTool(t, true, []string{name}, `return { d = mcp.fs.read(a.p).data }`)
+		if m, err := callX(t, tl, map[string]any{"p": name}); err != nil || m["d"] != "hello" {
+			t.Errorf("%s: %v %v", name, m, err)
+		}
+		for _, p := range []string{root, root + "/b.log"} {
+			if _, err := callX(t, tl, map[string]any{"p": p}); err == nil || !strings.Contains(err.Error(), "outside the allowed roots") {
+				t.Errorf("%s: %v", p, err)
+			}
+		}
 	}
 }
 

@@ -17,7 +17,7 @@ import (
 // localBackend is an SSHBackend running everything locally: Exec runs the
 // script with sh -c (ignoring the host), Tail reads a local file with the
 // semantics of logs.ReadSSHRange. Scripts in stubs return their fixed output
-// instead of running; hosts in down fail like an unreachable station. It backs
+// instead of running; hosts in down fail like an unreachable server. It backs
 // the plugin test runner and the Go tests.
 type localBackend struct {
 	work string   // working directory of the scripts
@@ -57,9 +57,11 @@ func (b *localBackend) Exec(ctx context.Context, src config.Source, script strin
 	if len(b.env) > 0 {
 		cmd.Env = append(os.Environ(), b.env...)
 	}
+	logs.OwnGroup(cmd)
+	cmd.WaitDelay = logs.PipeDelay
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
+	err := logs.Ended(cmd.Run())
 	if msg := strings.TrimSpace(stderr.String()); err != nil && msg != "" {
 		err = fmt.Errorf("%w: %s", err, msg)
 	}
@@ -83,22 +85,7 @@ func (b *localBackend) Tail(_ context.Context, src config.Source, path string, o
 		offset = 0
 	}
 	body := data[offset:]
-	// like logs.extractLines: whole lines, a trailing partial line counts
-	lines := make([]string, 0, maxLines)
-	consumed := 0
-	for len(lines) < maxLines {
-		nl := bytes.IndexByte(body[consumed:], '\n')
-		if nl < 0 {
-			if consumed < len(body) {
-				lines = append(lines, string(body[consumed:]))
-				consumed = len(body)
-			}
-			break
-		}
-		lines = append(lines, string(body[consumed:consumed+nl]))
-		consumed += nl + 1
-	}
-	return logs.RangeResult{Lines: lines, Offset: offset + int64(consumed), Size: size, EOF: consumed >= len(body)}, nil
+	return logs.CutRange(body[:min(len(body), logs.MaxSSHBytes)], offset, size, maxLines), nil
 }
 
 // log returns the scripts sent so far (tail reads as "tail <path>").

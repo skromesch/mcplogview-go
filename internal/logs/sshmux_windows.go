@@ -2,5 +2,5 @@
 
 package logs
 
-// prepareMuxDir never multiplexes on Windows.
-func prepareMuxDir(string) string { return "" }
+// PrepareMuxDir never multiplexes on Windows.
+func PrepareMuxDir(string) string { return "" }

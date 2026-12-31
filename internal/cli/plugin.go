@@ -7,17 +7,20 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/skromesch/mcplogview-go/internal/config"
+	"github.com/skromesch/mcplogview-go/internal/manifest"
 	"github.com/skromesch/mcplogview-go/internal/plugin"
 	"github.com/skromesch/mcplogview-go/internal/pluginmgr"
 	"github.com/skromesch/mcplogview-go/internal/server"
 )
 
 const pluginUsage = `Usage:
-  mcplogview plugin sync [--update] [NAME...]  clone/fetch plugins with "git" and check out the locked commit
-                                               (--update: move to the latest of "ref" and re-lock)
+  mcplogview plugin sync [--update] [NAME...]  install plugins from their "git" address or "path" (a folder or
+                                               .zip file), as locked (--update: take the latest and re-lock)
   mcplogview plugin list                       show plugins, their install state and whether they load
   mcplogview plugin remove NAME                delete a plugin installed by sync (the config is not edited)
   mcplogview plugin test [-run REGEXP] DIR     run DIR/tests/*_test.lua against the plugin in DIR
@@ -37,7 +40,7 @@ func runPlugin(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&runPattern, "run", "", "only run cases whose name or file matches this regexp")
 	}
 	if sub == "sync" {
-		fs.BoolVar(&update, "update", false, "move plugins to the latest commit of their ref")
+		fs.BoolVar(&update, "update", false, "move plugins to the latest commit of their ref, or to what is in their path now")
 	}
 	switch sub {
 	case "sync", "list", "ls", "remove", "rm", "test":
@@ -45,22 +48,16 @@ func runPlugin(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "mcplogview: unknown plugin command %q\n\n%s", sub, pluginUsage)
 		return 2
 	}
-	if err := fs.Parse(rest); err != nil {
+	names, err := parseMixed(fs, rest)
+	if err != nil {
 		return 2
 	}
-	if (sub == "remove" || sub == "rm") && fs.NArg() != 1 {
+	if (sub == "remove" || sub == "rm") && len(names) != 1 {
 		fmt.Fprint(stderr, pluginUsage)
 		return 2
 	}
 	if sub == "test" {
-		args := fs.Args()
-		if len(args) > 1 { // flags after the directory: test DIR -run X
-			if err := fs.Parse(args[1:]); err != nil {
-				return 2
-			}
-			args = append(args[:1:1], fs.Args()...)
-		}
-		return pluginTest(args, runPattern, stdout, stderr)
+		return pluginTest(names, runPattern, stdout, stderr)
 	}
 
 	m, err := newPluginManager(*configPath, stdout)
@@ -71,17 +68,39 @@ func runPlugin(args []string, stdout, stderr io.Writer) int {
 
 	switch sub {
 	case "sync":
-		err = m.Sync(context.Background(), fs.Args(), update)
+		err = m.Sync(context.Background(), names, update)
 	case "remove", "rm":
-		err = m.Remove(fs.Arg(0))
+		err = m.Remove(names[0])
 	default:
 		err = pluginList(m, stdout)
+	}
+	if sub != "remove" && sub != "rm" {
+		for _, warning := range pluginWarnings(m.Config, names, false) {
+			fmt.Fprintln(stderr, warning)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "mcplogview:", err)
 		return 1
 	}
 	return 0
+}
+
+// pluginWarnings tells what the plugin.json of the named plugins, or of all, says
+// against their config. It never keeps a plugin from loading: its setup decides.
+func pluginWarnings(cfg config.Config, names []string, enabled bool) (out []string) {
+	for _, p := range cfg.Plugins {
+		if enabled && !p.IsEnabled() || len(names) > 0 && !slices.Contains(names, p.Name) {
+			continue
+		}
+		m, err := manifest.Find(cfg.PluginDirs, p.Name)
+		if err != nil {
+			out = append(out, fmt.Sprintf("warning: plugin %s: its %s is ignored: %v", p.Name, manifest.File, err))
+		} else if missing := m.Missing(p.Opts); len(missing) > 0 {
+			out = append(out, fmt.Sprintf("warning: plugin %s: \"opts\" has no value for: %s (required by its %s)", p.Name, strings.Join(missing, ", "), manifest.File))
+		}
+	}
+	return out
 }
 
 // newPluginManager loads the effective config (configPath may be empty) and
@@ -148,7 +167,7 @@ func pluginList(m *pluginmgr.Manager, stdout io.Writer) error {
 	h.Close()
 
 	tw := tabwriter.NewWriter(stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tENABLED\tGIT\tLOCKED\tINSTALLED\tSTATE\tLOAD")
+	fmt.Fprintln(tw, "NAME\tENABLED\tSOURCE\tLOCKED\tINSTALLED\tSTATE\tLOAD")
 	for _, r := range rows {
 		src := "-"
 		if r.Git != "" {
@@ -156,6 +175,11 @@ func pluginList(m *pluginmgr.Manager, stdout io.Writer) error {
 			if r.Ref != "" {
 				src += "@" + r.Ref
 			}
+			if r.Subdir != "" {
+				src += ":" + r.Subdir // as git writes a folder at a ref
+			}
+		} else if r.Path != "" {
+			src = r.Path
 		}
 		l, ok := load[r.Name]
 		if !ok {

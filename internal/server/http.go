@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -40,10 +39,7 @@ func RunHTTP(ctx context.Context, srv *mcp.Server, cfg config.Config, logger ser
 		return err
 	}
 
-	mux := http.NewServeMux()
-	mux.Handle(tc.Path, withRequestLog(withCORS(withAuth(handler, token, logger), corsPolicy(tc, token)), logger, cfg.Logging.Debug))
-
-	addr := net.JoinHostPort(tc.Host, strconv.Itoa(tc.Port))
+	addr := tc.Addr()
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		if errors.Is(err, errAddrInUse) {
@@ -54,6 +50,14 @@ func RunHTTP(ctx context.Context, srv *mcp.Server, cfg config.Config, logger ser
 		}
 		return err
 	}
+
+	// The config may change while this process keeps its address, so whether a
+	// request passes without a token depends on where it really listens.
+	// allowNoAuth is for a server started without a token: one that had a token
+	// must not open up when it is removed.
+	open := listensLocally(ln) || (tc.AllowNoAuth && token() == "")
+	mux := http.NewServeMux()
+	mux.Handle(tc.Path, withRequestLog(withCORS(withAuth(endStreams(ctx, handler), token, open, logger), corsPolicy(tc, token, open)), logger, cfg.Logging.Debug))
 
 	httpSrv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	scheme := "http"
@@ -71,6 +75,9 @@ func RunHTTP(ctx context.Context, srv *mcp.Server, cfg config.Config, logger ser
 	auth := "auth: bearer token required"
 	if token() == "" {
 		auth = "auth: NONE"
+		if !open {
+			auth = "auth: no token, all requests are refused"
+		}
 	}
 	msg := fmt.Sprintf("MCP Streamable HTTP listening on %s://%s%s (%s)", scheme, addr, tc.Path, auth)
 	fmt.Fprintln(os.Stderr, msg)
@@ -88,8 +95,33 @@ func RunHTTP(ctx context.Context, srv *mcp.Server, cfg config.Config, logger ser
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return httpSrv.Shutdown(shutdownCtx)
+		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+			// Calls that take longer are cut off; that is still a normal stop.
+			logger.Info("http server: open requests were cut off: " + err.Error())
+			_ = httpSrv.Close()
+		}
+		return nil
 	}
+}
+
+// endStreams ends the event streams of clients (GET requests) with ctx. They
+// never end by themselves, so a shutdown would wait for them in vain.
+func endStreams(ctx context.Context, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			rctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			defer context.AfterFunc(ctx, cancel)()
+			r = r.WithContext(rctx)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// listensLocally reports whether only this machine can reach the listener.
+func listensLocally(ln net.Listener) bool {
+	a, ok := ln.Addr().(*net.TCPAddr)
+	return ok && a.IP.IsLoopback()
 }
 
 // validBearer reports whether header is "Bearer <want>". The scheme is matched
@@ -105,10 +137,16 @@ func validBearer(header, want string) bool {
 
 // withAuth requires "Authorization: Bearer <token>" when a token is configured.
 // The token is read per request, so changing it in the config takes effect
-// through the config hot reload. Preflight (OPTIONS) requests stay open.
-func withAuth(next http.Handler, token func() string, logger serverlog.Logger) http.Handler {
+// through the config hot reload. Without a token every request is refused
+// unless open is set. Preflight (OPTIONS) requests need no token.
+func withAuth(next http.Handler, token func() string, open bool, logger serverlog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		want := token()
+		if want == "" && !open {
+			logger.Info(fmt.Sprintf("http request refused: this server listens on the network and its token was removed; set a new token or restart it method=%s url=%s remote=%s", r.Method, r.URL.Path, r.RemoteAddr))
+			http.Error(w, "refused: this server listens on the network without an auth token; set a new token, or restart it for its new settings", http.StatusForbidden)
+			return
+		}
 		if want == "" || r.Method == http.MethodOptions {
 			next.ServeHTTP(w, r)
 			return
@@ -130,10 +168,14 @@ func withAuth(next http.Handler, token func() string, logger serverlog.Logger) h
 //   - Without a token only local origins (localhost, 127.0.0.1, [::1]) and the
 //     explicitly allowed ones pass, so a random website cannot read your logs
 //     through your browser.
-func corsPolicy(tc config.Transport, token func() string) func(origin string) bool {
+//   - Without a token where one is needed (open is false) no origin passes.
+func corsPolicy(tc config.Transport, token func() string, open bool) func(origin string) bool {
 	return func(origin string) bool {
 		if token() != "" {
 			return true
+		}
+		if !open {
+			return false
 		}
 		for _, o := range tc.AllowedOrigins {
 			if o == "*" || strings.EqualFold(o, origin) {

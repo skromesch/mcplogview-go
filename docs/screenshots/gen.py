@@ -186,14 +186,20 @@ def wizard_flow():
     t.send(CTRL_C, wait=1.2)
     shot(t, "11-wizard-back-with-ctrl-c", "mcplogview configure", marker="Config:")
 
+    # view or edit a source, then back out with Ctrl+C
+    t.send(DOWN, ENTER, wait=1.2)
+    t.send(ENTER, wait=1.2)                                 # the first source
+    shot(t, "19-wizard-edit", "mcplogview configure", marker="Config:")
+    t.send(CTRL_C, wait=1.2)
+
     # switch sources on/off
-    t.send(DOWN, ENTER, wait=1.5)
+    t.send(DOWN, DOWN, ENTER, wait=1.5)
     shot(t, "12-wizard-toggle", "mcplogview configure", marker="Config:")
     t.send(DOWN, SPACE, wait=0.6)                           # second source off
     shot(t, "13-wizard-toggle-off", "mcplogview configure", marker="Config:")
     t.send(ENTER, wait=1.8)                                 # confirm: saved, back at the menu
     shot(t, "14-wizard-toggle-saved", "mcplogview configure", marker="Config:")
-    t.send(DOWN, ENTER, wait=1.5)                           # reopen the toggle screen
+    t.send(DOWN, DOWN, ENTER, wait=1.5)                     # reopen the toggle screen
     t.send(DOWN, SPACE, wait=0.5)                           # switch shop-api back on
     t.send(ENTER, wait=1.8)                                 # confirm, back at the menu
     return t
@@ -275,8 +281,8 @@ def main():
     try:
         cli([], "01-help", "mcplogview", rows=70)
         t = wizard_flow()
-        # server mode (menu: Add, Switch, Remove, Test, Server mode, ...)
-        t.send(DOWN, DOWN, DOWN, DOWN, ENTER, wait=1.5)
+        # server mode (menu: Add, Edit, Switch, Remove, Test, Server mode, ...)
+        t.send(DOWN, DOWN, DOWN, DOWN, DOWN, ENTER, wait=1.5)
         shot(t, "15-wizard-server-mode", "mcplogview configure", marker="Current:")
         t.send(DOWN, ENTER, wait=1.5)                        # HTTP
         shot(t, "16-wizard-http-listen", "mcplogview configure", marker="Current:")

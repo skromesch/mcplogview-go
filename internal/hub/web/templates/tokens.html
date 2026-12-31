@@ -1,0 +1,43 @@
+{{define "token-rows"}}{{$csrf := .CSRF}}<table class="table stack">
+<thead><tr><th>[[Name||Név]]</th>{{if .Owner}}<th>[[Owner||Tulajdonos]]</th>{{end}}<th>[[Created||Létrehozva]]</th><th>[[Expires||Lejár]]</th><th>[[Last used||Utolsó használat]]</th><th>[[Status||Állapot]]</th><th><span class="hide">[[Action||Művelet]]</span></th></tr></thead>
+<tbody>
+{{$owner := .Owner}}{{range .Rows}}<tr class="token">
+<td data-label="[[Name||Név]]"><b>{{.Name}}</b></td>
+{{if $owner}}<td data-label="[[Owner||Tulajdonos]]">{{.Owner}}</td>{{end}}
+<td data-label="[[Created||Létrehozva]]">{{time .Created}}</td>
+<td data-label="[[Expires||Lejár]]">{{time .Expires}}</td>
+<td data-label="[[Last used||Utolsó használat]]">{{time .LastUsed}}</td>
+<td data-label="[[Status||Állapot]]"><span class="status {{if .Live}}ok{{else}}off{{end}}">{{.State}}</span></td>
+<td class="act">{{if .Live}}<form method="post" action="/tokens/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit" class="small danger" aria-label="[[Revoke:||Visszavonás:]] {{.Name}}">[[Revoke||Visszavonás]]</button></form>{{end}}</td>
+</tr>
+{{end}}</tbody>
+</table>{{end}}
+{{define "content"}}<h1>[[Tokens||Tokenek]]</h1>
+{{if .Data.Secret}}<section class="fresh" aria-labelledby="secret-title">
+<h2 id="secret-title">[[Created:||Elkészült:]] {{.Data.SecretName}}</h2>
+<p><b>[[This is the last time you see the token.||Most látod utoljára a tokent.]]</b> [[Copy it before you leave the page.||Másold ki, mielőtt elhagyod az oldalt.]]</p>
+{{template "copy" (snippet "[[The token||A token]]" .Data.Secret)}}
+{{$one := eq (len .Data.Connect) 1}}{{range .Data.Connect}}<details{{if $one}} open{{end}}><summary>[[Connect:||Bekötés:]] {{.ID}}</summary>{{template "copy" (snippet "Claude Code" .Command)}}{{template "command-scope" .}}</details>
+{{end}}</section>{{end}}
+<section aria-labelledby="own-title">
+<h2 id="own-title">[[Your tokens||Saját tokenjeid]]</h2>
+<p>[[A token works in all your projects, with the role you have at the time, and can only read logs.||Egy token minden projektedben működik, a mindenkori szerepeddel, és csak logot olvashatsz vele.]]</p>
+{{if .Data.Own}}{{template "token-rows" (.Data.List false .CSRF)}}{{else}}<p class="muted">[[You have no tokens yet.||Még nincs tokened.]]</p>{{end}}
+</section>
+<section aria-labelledby="new-title">
+<h2 id="new-title">[[New token||Új token]]</h2>
+<form method="post" action="/tokens" class="fields">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="field"><label for="name">[[Name||Név]]</label>
+<input id="name" name="name" value="{{.Data.Form.Get "name"}}" required maxlength="200" autocomplete="off" aria-describedby="name-hint">
+<p class="hint" id="name-hint">[[Something you will recognise later, for example the name of your machine.||Amiről később felismered, például a géped neve.]]</p></div>
+<div class="field"><label for="days">[[Expiry||Lejárat]]</label>
+<select id="days" name="days">{{range .Data.Lifetimes}}<option value="{{.Days}}"{{if .Selected}} selected{{end}}>{{.Days}} [[days||nap]]</option>{{end}}</select></div>
+<div class="actions"><button type="submit" class="primary">[[Create token||Token létrehozása]]</button></div>
+</form>
+</section>
+{{if .Data.All}}<section aria-labelledby="others-title">
+<h2 id="others-title">[[Tokens of others||Mások tokenjei]]</h2>
+{{if .Data.Others}}<div class="field narrow" data-rows="#others .token" hidden><label for="filter">[[Filter||Szűrés]]</label><input id="filter" type="search" autocomplete="off"></div>
+<div id="others">{{template "token-rows" (.Data.List true .CSRF)}}</div>{{else}}<p class="muted">[[Nobody else has a token.||Másnak nincs tokenje.]]</p>{{end}}
+</section>{{end}}{{end}}
