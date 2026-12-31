@@ -44,6 +44,8 @@ homebrew_casks:
       name: homebrew-tap
       branch: main
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    # A pre-release such as v1.2.3-rc1 stays out of the tap.
+    skip_upload: auto
     directory: Casks
     homepage: "https://github.com/skromesch/mcplogview-go"
     description: "MCP server exposing local and SSH log files to AI agents"
@@ -55,6 +57,9 @@ homebrew_casks:
           on_macos do
             run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/mcplogview"]
           end
+
+release:
+  prerelease: auto
 
 changelog:
   use: github

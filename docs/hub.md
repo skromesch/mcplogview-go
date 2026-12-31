@@ -882,6 +882,8 @@ Each hub with the profile `docker` has its own proxy, but every one of them sees
 - Tokens and sessions are stored as hashes. Private keys, tokens, passwords and client secrets are never written to
   the log.
 - `/healthz` needs no sign-in and says only whether the hub is up.
+- A person who can write to an allowed log folder of the server, and may use a plugin that takes paths, can find out
+  whether a file outside that folder exists. They cannot read it.
 - Agents get what is in the logs. Do not add logs with secrets or personal data that their readers may not see.
 
 ## Troubleshooting
