@@ -58,7 +58,9 @@ func startHTTPWith(t *testing.T, token func() string, mutate func(*config.Config
 		cancel()
 		select {
 		case <-errCh:
-		case <-time.After(3 * time.Second):
+		// Longer than the 5 seconds that a stop may take, as it does when a client
+		// has opened a connection without a request.
+		case <-time.After(15 * time.Second):
 			t.Error("server did not shut down")
 		}
 	})
